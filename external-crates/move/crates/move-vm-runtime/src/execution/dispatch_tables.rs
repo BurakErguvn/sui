@@ -1113,7 +1113,12 @@ impl VirtualTableKey {
 
     pub fn to_string(&self, interner: &IdentifierInterner) -> PartialVMResult<String> {
         let inner_name = self.inner_pkg_key.to_string(interner)?;
-        Ok(format!("{}::{}", self.package_key, inner_name))
+        Ok(format!(
+            "{}::{}",
+            self.package_key
+                .to_canonical_display(/* with_prefix */ true),
+            inner_name
+        ))
     }
 
     pub fn to_short_string(&self, interner: &IdentifierInterner) -> PartialVMResult<String> {
