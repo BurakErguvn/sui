@@ -226,12 +226,6 @@ pub struct StateSyncConfig {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub checkpoint_content_timeout_max_ms: Option<u64>,
 
-    /// Throughput threshold (bytes/sec) for classifying a peer as "fast".
-    ///
-    /// If unspecified, this will default to `1,000,000` (1 MB/s).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub peer_good_throughput_threshold: Option<u64>,
-
     /// Number of failures within the scoring window before a peer is marked as "failing".
     ///
     /// If unspecified, this will default to `3`.
@@ -345,7 +339,7 @@ impl StateSyncConfig {
     }
 
     pub fn checkpoint_content_timeout_min(&self) -> Duration {
-        const DEFAULT: Duration = Duration::from_secs(10);
+        const DEFAULT: Duration = Duration::from_secs(5);
         self.checkpoint_content_timeout_min_ms
             .map(Duration::from_millis)
             .unwrap_or(DEFAULT)
@@ -355,13 +349,6 @@ impl StateSyncConfig {
         const DEFAULT: Duration = Duration::from_secs(30);
         self.checkpoint_content_timeout_max_ms
             .map(Duration::from_millis)
-            .unwrap_or(DEFAULT)
-    }
-
-    pub fn peer_good_throughput_threshold(&self) -> f64 {
-        const DEFAULT: f64 = 1_000_000.0; // 1 MB/s
-        self.peer_good_throughput_threshold
-            .map(|v| v as f64)
             .unwrap_or(DEFAULT)
     }
 

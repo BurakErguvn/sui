@@ -154,7 +154,6 @@ where
                 .wait_interval_when_no_peer_to_sync_content(),
             peer_scoring_window: config.peer_scoring_window(),
             peer_failure_threshold: config.peer_failure_threshold(),
-            peer_good_throughput_threshold: config.peer_good_throughput_threshold(),
             checkpoint_content_timeout_min: config.checkpoint_content_timeout_min(),
             checkpoint_content_timeout_max: config.checkpoint_content_timeout_max(),
         }

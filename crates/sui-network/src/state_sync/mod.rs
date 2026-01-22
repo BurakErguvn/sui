@@ -218,7 +218,6 @@ struct PeerHeights {
     wait_interval_when_no_peer_to_sync_content: Duration,
     peer_scoring_window: Duration,
     peer_failure_threshold: usize,
-    peer_good_throughput_threshold: f64,
     checkpoint_content_timeout_min: Duration,
     checkpoint_content_timeout_max: Duration,
 }
@@ -421,10 +420,6 @@ impl PeerHeights {
             .unwrap_or(false)
     }
 
-    pub fn peer_good_throughput_threshold(&self) -> f64 {
-        self.peer_good_throughput_threshold
-    }
-
     pub fn checkpoint_content_timeout_min(&self) -> Duration {
         self.checkpoint_content_timeout_min
     }
@@ -434,10 +429,15 @@ impl PeerHeights {
     }
 }
 
-// PeerBalancer is an Iterator that selects peers based on RTT with some added randomness.
+// PeerBalancer selects peers using weighted random selection:
+// - 80% of the time: select from known peers, weighted by throughput
+// - 20% of the time: select from unknown peers (to explore)
+// - Failing peers: only as last resort
 #[derive(Clone)]
 struct PeerBalancer {
-    peers: VecDeque<(anemo::Peer, PeerStateSyncInfo)>,
+    known_peers: Vec<(anemo::Peer, PeerStateSyncInfo, f64)>,
+    unknown_peers: Vec<(anemo::Peer, PeerStateSyncInfo, f64)>,
+    failing_peers: Vec<(anemo::Peer, PeerStateSyncInfo)>,
     requested_checkpoint: Option<CheckpointSequenceNumber>,
     request_type: PeerCheckpointRequestType,
 }
@@ -448,6 +448,8 @@ enum PeerCheckpointRequestType {
     Content,
 }
 
+const EXPLORATION_PROBABILITY: f64 = 0.2;
+
 impl PeerBalancer {
     pub fn new(
         network: &anemo::Network,
@@ -455,43 +457,37 @@ impl PeerBalancer {
         request_type: PeerCheckpointRequestType,
     ) -> Self {
         let peer_heights_guard = peer_heights.read().unwrap();
-        let good_throughput_threshold = peer_heights_guard.peer_good_throughput_threshold();
-        let mut peers: Vec<_> = peer_heights_guard
-            .peers_on_same_chain()
-            .filter_map(|(peer_id, info)| {
-                network.peer(*peer_id).map(|peer| {
-                    let rtt_secs = peer.connection_rtt().as_secs_f64();
 
-                    let is_failing = peer_heights_guard.is_failing(peer_id);
-                    let sort_key = if is_failing {
-                        (3, 0.0)
-                    } else {
-                        match peer_heights_guard.get_throughput(peer_id) {
-                            Some(throughput) if throughput >= good_throughput_threshold => {
-                                (0, throughput)
-                            }
-                            None => (1, -rtt_secs), // lower RTT = less negative = sorted first
-                            Some(throughput) => (2, throughput),
-                        }
-                    };
-                    (sort_key, peer, *info)
-                })
-            })
-            .collect();
-        drop(peer_heights_guard);
-        peers.sort_by(|((tier_a, val_a), _, _), ((tier_b, val_b), _, _)| {
-            match tier_a.cmp(tier_b) {
-                std::cmp::Ordering::Equal => val_b
-                    .partial_cmp(val_a)
-                    .unwrap_or(std::cmp::Ordering::Equal),
-                other => other,
+        let mut known_peers = Vec::new();
+        let mut unknown_peers = Vec::new();
+        let mut failing_peers = Vec::new();
+
+        for (peer_id, info) in peer_heights_guard.peers_on_same_chain() {
+            let Some(peer) = network.peer(*peer_id) else {
+                continue;
+            };
+            let rtt_secs = peer.connection_rtt().as_secs_f64();
+
+            if peer_heights_guard.is_failing(peer_id) {
+                failing_peers.push((peer, *info));
+            } else if let Some(throughput) = peer_heights_guard.get_throughput(peer_id) {
+                known_peers.push((peer, *info, throughput));
+            } else {
+                unknown_peers.push((peer, *info, rtt_secs));
             }
+        }
+        drop(peer_heights_guard);
+
+        unknown_peers.sort_by(|(_, _, rtt_a), (_, _, rtt_b)| {
+            rtt_a
+                .partial_cmp(rtt_b)
+                .unwrap_or(std::cmp::Ordering::Equal)
         });
+
         Self {
-            peers: peers
-                .into_iter()
-                .map(|(_, peer, info)| (peer, info))
-                .collect(),
+            known_peers,
+            unknown_peers,
+            failing_peers,
             requested_checkpoint: None,
             request_type,
         }
@@ -501,32 +497,92 @@ impl PeerBalancer {
         self.requested_checkpoint = Some(checkpoint);
         self
     }
+
+    fn is_eligible(&self, info: &PeerStateSyncInfo) -> bool {
+        let requested = self.requested_checkpoint.unwrap_or(0);
+        match &self.request_type {
+            PeerCheckpointRequestType::Summary => info.height >= requested,
+            PeerCheckpointRequestType::Content => {
+                info.height >= requested && info.lowest <= requested
+            }
+        }
+    }
+
+    fn select_by_throughput(&mut self) -> Option<(anemo::Peer, PeerStateSyncInfo)> {
+        let eligible: Vec<_> = self
+            .known_peers
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, info, _))| self.is_eligible(info))
+            .map(|(i, (_, _, t))| (i, *t))
+            .collect();
+
+        if eligible.is_empty() {
+            return None;
+        }
+
+        let total: f64 = eligible.iter().map(|(_, t)| t).sum();
+        let mut pick = rand::thread_rng().gen_range(0.0..total);
+
+        for (idx, throughput) in &eligible {
+            pick -= throughput;
+            if pick <= 0.0 {
+                let (peer, info, _) = self.known_peers.remove(*idx);
+                return Some((peer, info));
+            }
+        }
+
+        let (idx, _) = eligible.last().unwrap();
+        let (peer, info, _) = self.known_peers.remove(*idx);
+        Some((peer, info))
+    }
+
+    fn select_by_rtt(&mut self) -> Option<(anemo::Peer, PeerStateSyncInfo)> {
+        let pos = self
+            .unknown_peers
+            .iter()
+            .position(|(_, info, _)| self.is_eligible(info))?;
+        let (peer, info, _) = self.unknown_peers.remove(pos);
+        Some((peer, info))
+    }
+
+    fn select_failing(&mut self) -> Option<(anemo::Peer, PeerStateSyncInfo)> {
+        let pos = self
+            .failing_peers
+            .iter()
+            .position(|(_, info)| self.is_eligible(info))?;
+        Some(self.failing_peers.remove(pos))
+    }
 }
 
 impl Iterator for PeerBalancer {
     type Item = StateSyncClient<anemo::Peer>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        while !self.peers.is_empty() {
-            const SELECTION_WINDOW: usize = 2;
-            let idx =
-                rand::thread_rng().gen_range(0..std::cmp::min(SELECTION_WINDOW, self.peers.len()));
-            let (peer, info) = self.peers.remove(idx).unwrap();
-            let requested_checkpoint = self.requested_checkpoint.unwrap_or(0);
-            match &self.request_type {
-                // Summary will never be pruned
-                PeerCheckpointRequestType::Summary if info.height >= requested_checkpoint => {
-                    return Some(StateSyncClient::new(peer));
-                }
-                PeerCheckpointRequestType::Content
-                    if info.height >= requested_checkpoint
-                        && info.lowest <= requested_checkpoint =>
-                {
-                    return Some(StateSyncClient::new(peer));
-                }
-                _ => {}
-            }
+        let has_eligible_known = self
+            .known_peers
+            .iter()
+            .any(|(_, info, _)| self.is_eligible(info));
+        let has_eligible_unknown = self
+            .unknown_peers
+            .iter()
+            .any(|(_, info, _)| self.is_eligible(info));
+
+        let explore = has_eligible_unknown
+            && (!has_eligible_known || rand::thread_rng().gen_bool(EXPLORATION_PROBABILITY));
+
+        if explore && let Some((peer, _)) = self.select_by_rtt() {
+            return Some(StateSyncClient::new(peer));
         }
+
+        if has_eligible_known && let Some((peer, _)) = self.select_by_throughput() {
+            return Some(StateSyncClient::new(peer));
+        }
+
+        if let Some((peer, _)) = self.select_failing() {
+            return Some(StateSyncClient::new(peer));
+        }
+
         None
     }
 }

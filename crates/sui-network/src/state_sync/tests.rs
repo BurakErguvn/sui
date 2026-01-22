@@ -1176,7 +1176,6 @@ fn test_peer_heights_score_recording() {
         wait_interval_when_no_peer_to_sync_content: Duration::from_secs(1),
         peer_scoring_window: Duration::from_secs(60),
         peer_failure_threshold: 3,
-        peer_good_throughput_threshold: 1_000_000.0,
         checkpoint_content_timeout_min: Duration::from_secs(10),
         checkpoint_content_timeout_max: Duration::from_secs(30),
     };
@@ -1229,7 +1228,6 @@ async fn test_peer_balancer_sorts_by_throughput() {
         wait_interval_when_no_peer_to_sync_content: Duration::from_secs(1),
         peer_scoring_window: Duration::from_secs(60),
         peer_failure_threshold: 3,
-        peer_good_throughput_threshold: 500.0, // Set low so 1000 bytes/sec is "fast"
         checkpoint_content_timeout_min: Duration::from_secs(10),
         checkpoint_content_timeout_max: Duration::from_secs(30),
     };
