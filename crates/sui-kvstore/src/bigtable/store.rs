@@ -107,15 +107,9 @@ impl Connection for BigTableConnection<'_> {
         pipeline_task: &str,
         watermark: CommitterWatermark,
     ) -> Result<bool> {
-        // Write to pipeline-specific watermark table
         let pipeline_watermark: PipelineWatermark = watermark.into();
         self.client
             .set_pipeline_watermark(pipeline_task, &pipeline_watermark)
-            .await?;
-
-        // Also write to legacy watermark_alt table for backwards compatibility
-        self.client
-            .save_watermark(watermark.checkpoint_hi_inclusive + 1)
             .await?;
         Ok(true)
     }

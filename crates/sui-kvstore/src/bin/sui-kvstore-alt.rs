@@ -119,6 +119,7 @@ async fn main() -> Result<()> {
     indexer
         .concurrent_pipeline(EpochEndPipeline, config.clone())
         .await?;
+    // DEPRECATED. Delete after migrating readers to new columns.
     indexer
         .concurrent_pipeline(EpochLegacyPipeline, config)
         .await?;

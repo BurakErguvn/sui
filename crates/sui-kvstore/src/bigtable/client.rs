@@ -48,49 +48,82 @@ use crate::{
     PipelineWatermark, TransactionData, TransactionEventsData,
 };
 
-const OBJECTS_TABLE: &str = "objects";
-const TRANSACTIONS_TABLE: &str = "transactions";
-const CHECKPOINTS_TABLE: &str = "checkpoints";
-const CHECKPOINTS_BY_DIGEST_TABLE: &str = "checkpoints_by_digest";
-const EPOCHS_TABLE: &str = "epochs";
-const OBJECT_TYPES_TABLE: &str = "object_types";
-const WATERMARKS_TABLE: &str = "watermarks";
+/// Table and column definitions for BigTable schema.
+mod tables {
+    /// Column family name used by all tables.
+    pub const FAMILY: &str = "sui";
+    /// Default column qualifier (empty string) used by several tables.
+    pub const DEFAULT_COLUMN: &str = "";
 
-// Deprecated: Legacy watermark tables, replaced by per-pipeline WATERMARKS_TABLE.
-// WATERMARK_TABLE stores checkpoint numbers as row keys (scan to find latest).
-// WATERMARK_ALT_TABLE stores checkpoint number at row key [0] (single read).
-// Both are still written for backwards compatibility during migration.
-const WATERMARK_TABLE: &str = "watermark";
-const WATERMARK_ALT_TABLE: &str = "watermark_alt";
+    pub mod objects {
+        pub const NAME: &str = "objects";
+        // Uses DEFAULT_COLUMN only
+    }
 
-const COLUMN_FAMILY_NAME: &str = "sui";
-const DEFAULT_COLUMN_QUALIFIER: &str = "";
+    pub mod object_types {
+        pub const NAME: &str = "object_types";
+        // Uses DEFAULT_COLUMN only
+    }
 
-// Checkpoint table column qualifiers
-const CHECKPOINT_SUMMARY_COLUMN_QUALIFIER: &str = "s";
-const CHECKPOINT_SIGNATURES_COLUMN_QUALIFIER: &str = "sg";
-const CHECKPOINT_CONTENTS_COLUMN_QUALIFIER: &str = "c";
+    pub mod transactions {
+        pub const NAME: &str = "transactions";
+        pub mod col {
+            pub const EFFECTS: &str = "ef";
+            pub const EVENTS: &str = "ev";
+            pub const TIMESTAMP: &str = "ts";
+            pub const CHECKPOINT_NUMBER: &str = "cn";
+            pub const DATA: &str = "td";
+            pub const SIGNATURES: &str = "sg";
+            pub const BALANCE_CHANGES: &str = "bc";
+            pub const UNCHANGED_LOADED: &str = "ul";
+            /// Deprecated: Full Transaction (data+sigs combined). Use DATA+SIGNATURES instead.
+            pub const TX: &str = "tx";
+        }
+    }
 
-// Transaction table column qualifiers
-const TRANSACTION_EFFECTS_COLUMN_QUALIFIER: &str = "ef";
-const TRANSACTION_EVENTS_COLUMN_QUALIFIER: &str = "ev";
-const TRANSACTION_TIMESTAMP_COLUMN_QUALIFIER: &str = "ts";
-const TRANSACTION_CHECKPOINT_NUMBER_COLUMN_QUALIFIER: &str = "cn";
-const TRANSACTION_DATA_COLUMN_QUALIFIER: &str = "td";
-const TRANSACTION_SIGNATURES_COLUMN_QUALIFIER: &str = "sg";
-const TRANSACTION_BALANCE_CHANGES_COLUMN_QUALIFIER: &str = "bc";
-const TRANSACTION_UNCHANGED_LOADED_COLUMN_QUALIFIER: &str = "ul";
-// Deprecated: Full Transaction (data+sigs combined). Use td+sg columns instead.
-const TRANSACTION_COLUMN_QUALIFIER: &str = "tx";
+    pub mod checkpoints {
+        pub const NAME: &str = "checkpoints";
+        pub mod col {
+            pub const SUMMARY: &str = "s";
+            pub const SIGNATURES: &str = "sg";
+            pub const CONTENTS: &str = "c";
+        }
+    }
 
-// Epoch table column qualifiers
-// Note: The default column ("") stores full EpochInfo for backwards compat.
-// New code should use start/end columns for incremental epoch data writes.
-const EPOCH_START_COLUMN_QUALIFIER: &str = "start";
-const EPOCH_END_COLUMN_QUALIFIER: &str = "end";
+    pub mod checkpoints_by_digest {
+        pub const NAME: &str = "checkpoints_by_digest";
+        // Uses DEFAULT_COLUMN only
+    }
 
-// Watermarks table column qualifiers
-const WATERMARK_COLUMN_QUALIFIER: &str = "w";
+    pub mod epochs {
+        pub const NAME: &str = "epochs";
+        pub mod col {
+            // Note: DEFAULT_COLUMN stores full EpochInfo for backwards compat.
+            // New code should use START/END for incremental writes.
+            pub const START: &str = "start";
+            pub const END: &str = "end";
+        }
+    }
+
+    pub mod watermarks {
+        pub const NAME: &str = "watermarks";
+        pub mod col {
+            pub const WATERMARK: &str = "w";
+        }
+    }
+
+    /// Deprecated: Legacy watermark tables, replaced by per-pipeline watermarks table.
+    pub mod watermark_legacy {
+        /// Stores checkpoint numbers as row keys (scan to find latest).
+        pub const NAME: &str = "watermark";
+    }
+
+    /// Deprecated: Legacy watermark table with single row.
+    pub mod watermark_alt_legacy {
+        /// Stores checkpoint number at row key [0] (single read).
+        pub const NAME: &str = "watermark_alt";
+    }
+}
 
 type Bytes = Vec<u8>;
 
@@ -119,10 +152,10 @@ impl KeyValueStoreWriter for BigTableClient {
             let object_key = ObjectKey(object.id(), object.version());
             items.push((
                 Self::raw_object_key(&object_key)?,
-                vec![(DEFAULT_COLUMN_QUALIFIER, bcs::to_bytes(object)?)],
+                vec![(tables::DEFAULT_COLUMN, bcs::to_bytes(object)?)],
             ));
         }
-        self.multi_set(OBJECTS_TABLE, items, Some(timestamp_ms))
+        self.multi_set(tables::objects::NAME, items, Some(timestamp_ms))
             .await
     }
 
@@ -131,48 +164,37 @@ impl KeyValueStoreWriter for BigTableClient {
         let mut timestamp_ms = None;
         for transaction in transactions {
             timestamp_ms = Some(transaction.timestamp);
+            use tables::transactions::col as tx;
             let cells = vec![
-                // Deprecated: full transaction for backwards compat (use td+sg columns)
+                // Deprecated: full transaction for backwards compat (use DATA+SIGNATURES)
+                (tx::TX, bcs::to_bytes(&transaction.transaction)?),
+                (tx::EFFECTS, bcs::to_bytes(&transaction.effects)?),
+                (tx::EVENTS, bcs::to_bytes(&transaction.events)?),
+                (tx::TIMESTAMP, bcs::to_bytes(&transaction.timestamp)?),
                 (
-                    TRANSACTION_COLUMN_QUALIFIER,
-                    bcs::to_bytes(&transaction.transaction)?,
-                ),
-                (
-                    TRANSACTION_EFFECTS_COLUMN_QUALIFIER,
-                    bcs::to_bytes(&transaction.effects)?,
-                ),
-                (
-                    TRANSACTION_EVENTS_COLUMN_QUALIFIER,
-                    bcs::to_bytes(&transaction.events)?,
-                ),
-                (
-                    TRANSACTION_TIMESTAMP_COLUMN_QUALIFIER,
-                    bcs::to_bytes(&transaction.timestamp)?,
-                ),
-                (
-                    TRANSACTION_CHECKPOINT_NUMBER_COLUMN_QUALIFIER,
+                    tx::CHECKPOINT_NUMBER,
                     bcs::to_bytes(&transaction.checkpoint_number)?,
                 ),
                 (
-                    TRANSACTION_DATA_COLUMN_QUALIFIER,
+                    tx::DATA,
                     bcs::to_bytes(&transaction.transaction.data().intent_message().value)?,
                 ),
                 (
-                    TRANSACTION_SIGNATURES_COLUMN_QUALIFIER,
+                    tx::SIGNATURES,
                     bcs::to_bytes(transaction.transaction.data().tx_signatures())?,
                 ),
                 (
-                    TRANSACTION_BALANCE_CHANGES_COLUMN_QUALIFIER,
+                    tx::BALANCE_CHANGES,
                     bcs::to_bytes(&transaction.balance_changes)?,
                 ),
                 (
-                    TRANSACTION_UNCHANGED_LOADED_COLUMN_QUALIFIER,
+                    tx::UNCHANGED_LOADED,
                     bcs::to_bytes(&transaction.unchanged_loaded_runtime_objects)?,
                 ),
             ];
             items.push((transaction.transaction.digest().inner().to_vec(), cells));
         }
-        self.multi_set(TRANSACTIONS_TABLE, items, timestamp_ms)
+        self.multi_set(tables::transactions::NAME, items, timestamp_ms)
             .await
     }
 
@@ -182,24 +204,23 @@ impl KeyValueStoreWriter for BigTableClient {
         let contents = &checkpoint.checkpoint_contents;
         let signatures = &checkpoint.checkpoint_summary.auth_sig();
         let key = summary.sequence_number.to_be_bytes().to_vec();
+        use tables::checkpoints::col as cp;
         let cells = vec![
-            (CHECKPOINT_SUMMARY_COLUMN_QUALIFIER, bcs::to_bytes(summary)?),
-            (
-                CHECKPOINT_SIGNATURES_COLUMN_QUALIFIER,
-                bcs::to_bytes(signatures)?,
-            ),
-            (
-                CHECKPOINT_CONTENTS_COLUMN_QUALIFIER,
-                bcs::to_bytes(contents)?,
-            ),
+            (cp::SUMMARY, bcs::to_bytes(summary)?),
+            (cp::SIGNATURES, bcs::to_bytes(signatures)?),
+            (cp::CONTENTS, bcs::to_bytes(contents)?),
         ];
-        self.multi_set(CHECKPOINTS_TABLE, [(key.clone(), cells)], Some(timestamp))
-            .await?;
         self.multi_set(
-            CHECKPOINTS_BY_DIGEST_TABLE,
+            tables::checkpoints::NAME,
+            [(key.clone(), cells)],
+            Some(timestamp),
+        )
+        .await?;
+        self.multi_set(
+            tables::checkpoints_by_digest::NAME,
             [(
                 checkpoint.checkpoint_summary.digest().inner().to_vec(),
-                vec![(DEFAULT_COLUMN_QUALIFIER, key)],
+                vec![(tables::DEFAULT_COLUMN, key)],
             )],
             Some(timestamp),
         )
@@ -210,17 +231,17 @@ impl KeyValueStoreWriter for BigTableClient {
     async fn save_watermark(&mut self, watermark: CheckpointSequenceNumber) -> Result<()> {
         let watermark_bytes = watermark.to_be_bytes().to_vec();
         self.multi_set(
-            WATERMARK_ALT_TABLE,
+            tables::watermark_alt_legacy::NAME,
             [(
                 vec![0],
-                vec![(DEFAULT_COLUMN_QUALIFIER, watermark_bytes.clone())],
+                vec![(tables::DEFAULT_COLUMN, watermark_bytes.clone())],
             )],
             Some(watermark),
         )
         .await?;
         self.multi_set(
-            WATERMARK_TABLE,
-            [(watermark_bytes, vec![(DEFAULT_COLUMN_QUALIFIER, vec![])])],
+            tables::watermark_legacy::NAME,
+            [(watermark_bytes, vec![(tables::DEFAULT_COLUMN, vec![])])],
             None,
         )
         .await
@@ -230,11 +251,8 @@ impl KeyValueStoreWriter for BigTableClient {
     async fn save_epoch(&mut self, epoch: EpochInfo) -> Result<()> {
         let key = epoch.epoch.to_be_bytes().to_vec();
         self.multi_set(
-            EPOCHS_TABLE,
-            [(
-                key,
-                vec![(DEFAULT_COLUMN_QUALIFIER, bcs::to_bytes(&epoch)?)],
-            )],
+            tables::epochs::NAME,
+            [(key, vec![(tables::DEFAULT_COLUMN, bcs::to_bytes(&epoch)?)])],
             epoch.end_timestamp_ms.or(epoch.start_timestamp_ms),
         )
         .await
@@ -250,21 +268,21 @@ impl KeyValueStoreWriter for BigTableClient {
             .map(|(object_id, object_type)| {
                 Ok((
                     object_id.to_vec(),
-                    vec![(DEFAULT_COLUMN_QUALIFIER, bcs::to_bytes(object_type)?)],
+                    vec![(tables::DEFAULT_COLUMN, bcs::to_bytes(object_type)?)],
                 ))
             })
             .collect::<Result<_>>()?;
-        self.multi_set(OBJECT_TYPES_TABLE, items, Some(timestamp_ms))
+        self.multi_set(tables::object_types::NAME, items, Some(timestamp_ms))
             .await
     }
 
     async fn save_epoch_start(&mut self, epoch: &EpochStartData) -> Result<()> {
         let key = epoch.epoch.to_be_bytes().to_vec();
         self.multi_set(
-            EPOCHS_TABLE,
+            tables::epochs::NAME,
             [(
                 key,
-                vec![(EPOCH_START_COLUMN_QUALIFIER, bcs::to_bytes(epoch)?)],
+                vec![(tables::epochs::col::START, bcs::to_bytes(epoch)?)],
             )],
             epoch.start_timestamp_ms,
         )
@@ -274,10 +292,10 @@ impl KeyValueStoreWriter for BigTableClient {
     async fn save_epoch_end(&mut self, epoch_id: u64, end_data: &EpochEndData) -> Result<()> {
         let key = epoch_id.to_be_bytes().to_vec();
         self.multi_set(
-            EPOCHS_TABLE,
+            tables::epochs::NAME,
             [(
                 key,
-                vec![(EPOCH_END_COLUMN_QUALIFIER, bcs::to_bytes(end_data)?)],
+                vec![(tables::epochs::col::END, bcs::to_bytes(end_data)?)],
             )],
             end_data.end_timestamp_ms,
         )
@@ -293,7 +311,7 @@ impl BigTableClient {
     ) -> Result<Option<PipelineWatermark>> {
         let key = pipeline.as_bytes().to_vec();
         match self
-            .multi_get(WATERMARKS_TABLE, vec![key], None)
+            .multi_get(tables::watermarks::NAME, vec![key], None)
             .await?
             .pop()
         {
@@ -314,10 +332,13 @@ impl BigTableClient {
     ) -> Result<()> {
         let key = pipeline.as_bytes().to_vec();
         self.multi_set(
-            WATERMARKS_TABLE,
+            tables::watermarks::NAME,
             [(
                 key,
-                vec![(WATERMARK_COLUMN_QUALIFIER, bcs::to_bytes(watermark)?)],
+                vec![(
+                    tables::watermarks::col::WATERMARK,
+                    bcs::to_bytes(watermark)?,
+                )],
             )],
             Some(watermark.timestamp_ms_hi_inclusive),
         )
@@ -330,7 +351,7 @@ impl KeyValueStoreReader for BigTableClient {
     async fn get_objects(&mut self, object_keys: &[ObjectKey]) -> Result<Vec<Object>> {
         let keys: Result<_, _> = object_keys.iter().map(Self::raw_object_key).collect();
         let mut objects = vec![];
-        for (_, row) in self.multi_get(OBJECTS_TABLE, keys?, None).await? {
+        for (_, row) in self.multi_get(tables::objects::NAME, keys?, None).await? {
             for (_, value) in row {
                 objects.push(bcs::from_bytes(&value)?);
             }
@@ -344,24 +365,24 @@ impl KeyValueStoreReader for BigTableClient {
     ) -> Result<Vec<TransactionData>> {
         let keys = transactions.iter().map(|tx| tx.inner().to_vec()).collect();
         let mut result = vec![];
-        for (_, row) in self.multi_get(TRANSACTIONS_TABLE, keys, None).await? {
+        for (_, row) in self
+            .multi_get(tables::transactions::NAME, keys, None)
+            .await?
+        {
             let mut transaction = None;
             let mut effects = None;
             let mut events = None;
             let mut timestamp = 0;
             let mut checkpoint_number = 0;
 
+            use tables::transactions::col as tx;
             for (column, value) in row {
                 match std::str::from_utf8(&column)? {
-                    TRANSACTION_COLUMN_QUALIFIER => transaction = Some(bcs::from_bytes(&value)?),
-                    TRANSACTION_EFFECTS_COLUMN_QUALIFIER => {
-                        effects = Some(bcs::from_bytes(&value)?)
-                    }
-                    TRANSACTION_EVENTS_COLUMN_QUALIFIER => events = Some(bcs::from_bytes(&value)?),
-                    TRANSACTION_TIMESTAMP_COLUMN_QUALIFIER => timestamp = bcs::from_bytes(&value)?,
-                    TRANSACTION_CHECKPOINT_NUMBER_COLUMN_QUALIFIER => {
-                        checkpoint_number = bcs::from_bytes(&value)?
-                    }
+                    tx::TX => transaction = Some(bcs::from_bytes(&value)?),
+                    tx::EFFECTS => effects = Some(bcs::from_bytes(&value)?),
+                    tx::EVENTS => events = Some(bcs::from_bytes(&value)?),
+                    tx::TIMESTAMP => timestamp = bcs::from_bytes(&value)?,
+                    tx::CHECKPOINT_NUMBER => checkpoint_number = bcs::from_bytes(&value)?,
                     _ => error!("unexpected column {:?} in transactions table", column),
                 }
             }
@@ -387,19 +408,19 @@ impl KeyValueStoreReader for BigTableClient {
             .map(|sq| sq.to_be_bytes().to_vec())
             .collect();
         let mut checkpoints = vec![];
-        for (_, row) in self.multi_get(CHECKPOINTS_TABLE, keys, None).await? {
+        for (_, row) in self
+            .multi_get(tables::checkpoints::NAME, keys, None)
+            .await?
+        {
             let mut summary = None;
             let mut contents = None;
             let mut signatures = None;
+            use tables::checkpoints::col as cp;
             for (column, value) in row {
                 match std::str::from_utf8(&column)? {
-                    CHECKPOINT_SUMMARY_COLUMN_QUALIFIER => summary = Some(bcs::from_bytes(&value)?),
-                    CHECKPOINT_CONTENTS_COLUMN_QUALIFIER => {
-                        contents = Some(bcs::from_bytes(&value)?)
-                    }
-                    CHECKPOINT_SIGNATURES_COLUMN_QUALIFIER => {
-                        signatures = Some(bcs::from_bytes(&value)?)
-                    }
+                    cp::SUMMARY => summary = Some(bcs::from_bytes(&value)?),
+                    cp::CONTENTS => contents = Some(bcs::from_bytes(&value)?),
+                    cp::SIGNATURES => signatures = Some(bcs::from_bytes(&value)?),
                     _ => error!("unexpected column {:?} in checkpoints table", column),
                 }
             }
@@ -419,7 +440,7 @@ impl KeyValueStoreReader for BigTableClient {
     ) -> Result<Option<Checkpoint>> {
         let key = digest.inner().to_vec();
         let mut response = self
-            .multi_get(CHECKPOINTS_BY_DIGEST_TABLE, vec![key], None)
+            .multi_get(tables::checkpoints_by_digest::NAME, vec![key], None)
             .await?;
         if let Some((_, row)) = response.pop()
             && let Some((_, value)) = row.into_iter().next()
@@ -434,7 +455,7 @@ impl KeyValueStoreReader for BigTableClient {
 
     async fn get_latest_checkpoint(&mut self) -> Result<CheckpointSequenceNumber> {
         match self
-            .multi_get(WATERMARK_ALT_TABLE, vec![vec![0]], None)
+            .multi_get(tables::watermark_alt_legacy::NAME, vec![vec![0]], None)
             .await?
             .pop()
             .and_then(|(_, mut row)| row.pop())
@@ -451,13 +472,14 @@ impl KeyValueStoreReader for BigTableClient {
         }
 
         // Fetch just the summary for the latest checkpoint sequence number.
+        use tables::checkpoints::col as cp;
         let mut response = self
             .multi_get(
-                CHECKPOINTS_TABLE,
+                tables::checkpoints::NAME,
                 vec![(sequence_number - 1).to_be_bytes().to_vec()],
                 Some(RowFilter {
                     filter: Some(Filter::ColumnQualifierRegexFilter(
-                        format!("^({CHECKPOINT_SUMMARY_COLUMN_QUALIFIER})$").into(),
+                        format!("^({})$", cp::SUMMARY).into(),
                     )),
                 }),
             )
@@ -470,7 +492,7 @@ impl KeyValueStoreReader for BigTableClient {
         let mut summary: Option<CheckpointSummary> = None;
         for (column, value) in row {
             match std::str::from_utf8(&column)? {
-                CHECKPOINT_SUMMARY_COLUMN_QUALIFIER => summary = Some(bcs::from_bytes(&value)?),
+                cp::SUMMARY => summary = Some(bcs::from_bytes(&value)?),
                 _ => error!("unexpected column {:?} in checkpoints table", column),
             }
         }
@@ -480,7 +502,10 @@ impl KeyValueStoreReader for BigTableClient {
 
     async fn get_latest_object(&mut self, object_id: &ObjectID) -> Result<Option<Object>> {
         let upper_limit = Self::raw_object_key(&ObjectKey::max_for_id(object_id))?;
-        if let Some((_, row)) = self.reversed_scan(OBJECTS_TABLE, upper_limit).await?.pop()
+        if let Some((_, row)) = self
+            .reversed_scan(tables::objects::NAME, upper_limit)
+            .await?
+            .pop()
             && let Some((_, value)) = row.into_iter().next()
         {
             return Ok(Some(bcs::from_bytes(&value)?));
@@ -491,7 +516,11 @@ impl KeyValueStoreReader for BigTableClient {
     async fn get_epoch(&mut self, epoch_id: EpochId) -> Result<Option<EpochInfo>> {
         let key = epoch_id.to_be_bytes().to_vec();
         Ok(
-            match self.multi_get(EPOCHS_TABLE, vec![key], None).await?.pop() {
+            match self
+                .multi_get(tables::epochs::NAME, vec![key], None)
+                .await?
+                .pop()
+            {
                 Some((_, mut row)) => row
                     .pop()
                     .map(|value| bcs::from_bytes(&value.1))
@@ -504,7 +533,11 @@ impl KeyValueStoreReader for BigTableClient {
     async fn get_latest_epoch(&mut self) -> Result<Option<EpochInfo>> {
         let upper_limit = u64::MAX.to_be_bytes().to_vec();
         Ok(
-            match self.reversed_scan(EPOCHS_TABLE, upper_limit).await?.pop() {
+            match self
+                .reversed_scan(tables::epochs::NAME, upper_limit)
+                .await?
+                .pop()
+            {
                 Some((_, mut row)) => row
                     .pop()
                     .map(|value| bcs::from_bytes(&value.1))
@@ -514,20 +547,20 @@ impl KeyValueStoreReader for BigTableClient {
         )
     }
 
-    // Multi-get transactions, selecting columns relevant to events.
     async fn get_events_for_transactions(
         &mut self,
         transaction_digests: &[TransactionDigest],
     ) -> Result<Vec<(TransactionDigest, TransactionEventsData)>> {
+        use tables::transactions::col as tx;
         let query = self.multi_get(
-            TRANSACTIONS_TABLE,
+            tables::transactions::NAME,
             transaction_digests
                 .iter()
                 .map(|tx| tx.inner().to_vec())
                 .collect(),
             Some(RowFilter {
                 filter: Some(Filter::ColumnQualifierRegexFilter(
-                    format!("^({TRANSACTION_EVENTS_COLUMN_QUALIFIER}|{TRANSACTION_TIMESTAMP_COLUMN_QUALIFIER})$").into(),
+                    format!("^({}|{})$", tx::EVENTS, tx::TIMESTAMP).into(),
                 )),
             }),
         );
@@ -538,12 +571,8 @@ impl KeyValueStoreReader for BigTableClient {
             let mut timestamp_ms = 0;
             for (column, value) in row {
                 match std::str::from_utf8(&column)? {
-                    TRANSACTION_EVENTS_COLUMN_QUALIFIER => {
-                        transaction_events = Some(bcs::from_bytes(&value)?)
-                    }
-                    TRANSACTION_TIMESTAMP_COLUMN_QUALIFIER => {
-                        timestamp_ms = bcs::from_bytes(&value)?
-                    }
+                    tx::EVENTS => transaction_events = Some(bcs::from_bytes(&value)?),
+                    tx::TIMESTAMP => timestamp_ms = bcs::from_bytes(&value)?,
                     _ => error!("unexpected column {:?} in transactions table", column),
                 }
             }
@@ -768,7 +797,7 @@ impl BigTableClient {
                 .into_iter()
                 .map(|(column_name, value)| Mutation {
                     mutation: Some(mutation::Mutation::SetCell(SetCell {
-                        family_name: COLUMN_FAMILY_NAME.to_string(),
+                        family_name: tables::FAMILY.to_string(),
                         column_qualifier: column_name.to_owned().into_bytes(),
                         // The timestamp of the cell into which new data should be written.
                         timestamp_micros,
