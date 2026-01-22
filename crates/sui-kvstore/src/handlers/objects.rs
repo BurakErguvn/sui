@@ -4,12 +4,13 @@
 use std::sync::Arc;
 
 use sui_indexer_alt_framework::pipeline::Processor;
-use sui_indexer_alt_framework::pipeline::concurrent::{BatchStatus, Handler};
+use sui_indexer_alt_framework::pipeline::concurrent::BatchStatus;
+use sui_indexer_alt_framework::pipeline::concurrent::Handler;
 use sui_indexer_alt_framework_store_traits::Store;
 use sui_types::full_checkpoint_content::Checkpoint;
 use sui_types::object::Object;
 
-use crate::KeyValueStoreWriter;
+use crate::KeyValueStoreWriter as _;
 use crate::bigtable::store::BigTableStore;
 
 /// Pipeline that writes objects to BigTable.

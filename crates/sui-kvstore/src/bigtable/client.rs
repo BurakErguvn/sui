@@ -1,52 +1,72 @@
 // Copyright (c) Mysten Labs, Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-use std::{
-    future::Future,
-    pin::Pin,
-    sync::{Arc, RwLock},
-    task::{Context, Poll},
-    time::{Duration, Instant},
-};
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::sync::RwLock;
+use std::task::Context;
+use std::task::Poll;
+use std::time::Duration;
+use std::time::Instant;
 
-use anyhow::{Context as _, Result, anyhow};
+use anyhow::Context as _;
+use anyhow::Result;
+use anyhow::anyhow;
 use async_trait::async_trait;
-use gcp_auth::{Token, TokenProvider};
-use http::{HeaderValue, Request, Response};
+use gcp_auth::Token;
+use gcp_auth::TokenProvider;
+use http::HeaderValue;
+use http::Request;
+use http::Response;
 use prometheus::Registry;
-use sui_types::{
-    base_types::{EpochId, ObjectID, ObjectType, TransactionDigest},
-    digests::CheckpointDigest,
-    effects::TransactionEvents,
-    full_checkpoint_content::CheckpointData,
-    messages_checkpoint::{CheckpointSequenceNumber, CheckpointSummary},
-    messages_consensus::TimestampMs,
-    object::Object,
-    storage::{EpochInfo, ObjectKey},
-};
-use tonic::{
-    Streaming,
-    body::Body,
-    codegen::Service,
-    transport::{Certificate, Channel, ClientTlsConfig},
-};
+use sui_types::base_types::EpochId;
+use sui_types::base_types::ObjectID;
+use sui_types::base_types::ObjectType;
+use sui_types::base_types::TransactionDigest;
+use sui_types::digests::CheckpointDigest;
+use sui_types::effects::TransactionEvents;
+use sui_types::full_checkpoint_content::CheckpointData;
+use sui_types::messages_checkpoint::CheckpointSequenceNumber;
+use sui_types::messages_checkpoint::CheckpointSummary;
+use sui_types::messages_consensus::TimestampMs;
+use sui_types::object::Object;
+use sui_types::storage::EpochInfo;
+use sui_types::storage::ObjectKey;
+use tonic::Streaming;
+use tonic::body::Body;
+use tonic::codegen::Service;
+use tonic::transport::Certificate;
+use tonic::transport::Channel;
+use tonic::transport::ClientTlsConfig;
 use tracing::error;
 
-use super::proto::bigtable::v2::{
-    RowFilter,
-    row_filter::{Chain, Filter},
-};
+use crate::Checkpoint;
+use crate::EpochEndData;
+use crate::EpochStartData;
+use crate::KeyValueStoreReader;
+use crate::KeyValueStoreWriter;
+use crate::PipelineWatermark;
+use crate::TransactionData;
+use crate::TransactionEventsData;
 use crate::bigtable::metrics::KvMetrics;
-use crate::bigtable::proto::bigtable::v2::{
-    MutateRowsRequest, MutateRowsResponse, Mutation, ReadRowsRequest, RequestStats, RowRange,
-    RowSet, bigtable_client::BigtableClient as BigtableInternalClient, mutate_rows_request::Entry,
-    mutation, mutation::SetCell, read_rows_response::cell_chunk::RowStatus,
-    request_stats::StatsView, row_range::EndKey,
-};
-use crate::{
-    Checkpoint, EpochEndData, EpochStartData, KeyValueStoreReader, KeyValueStoreWriter,
-    PipelineWatermark, TransactionData, TransactionEventsData,
-};
+use crate::bigtable::proto::bigtable::v2::MutateRowsRequest;
+use crate::bigtable::proto::bigtable::v2::MutateRowsResponse;
+use crate::bigtable::proto::bigtable::v2::Mutation;
+use crate::bigtable::proto::bigtable::v2::ReadRowsRequest;
+use crate::bigtable::proto::bigtable::v2::RequestStats;
+use crate::bigtable::proto::bigtable::v2::RowFilter;
+use crate::bigtable::proto::bigtable::v2::RowRange;
+use crate::bigtable::proto::bigtable::v2::RowSet;
+use crate::bigtable::proto::bigtable::v2::bigtable_client::BigtableClient as BigtableInternalClient;
+use crate::bigtable::proto::bigtable::v2::mutate_rows_request::Entry;
+use crate::bigtable::proto::bigtable::v2::mutation;
+use crate::bigtable::proto::bigtable::v2::mutation::SetCell;
+use crate::bigtable::proto::bigtable::v2::read_rows_response::cell_chunk::RowStatus;
+use crate::bigtable::proto::bigtable::v2::request_stats::StatsView;
+use crate::bigtable::proto::bigtable::v2::row_filter::Chain;
+use crate::bigtable::proto::bigtable::v2::row_filter::Filter;
+use crate::bigtable::proto::bigtable::v2::row_range::EndKey;
 
 /// Table and column definitions for BigTable schema.
 mod tables {

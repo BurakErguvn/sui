@@ -4,12 +4,15 @@
 use std::sync::Arc;
 
 use sui_indexer_alt_framework::pipeline::Processor;
-use sui_indexer_alt_framework::pipeline::concurrent::{BatchStatus, Handler};
+use sui_indexer_alt_framework::pipeline::concurrent::BatchStatus;
+use sui_indexer_alt_framework::pipeline::concurrent::Handler;
 use sui_indexer_alt_framework_store_traits::Store;
-use sui_types::full_checkpoint_content::{Checkpoint, CheckpointData};
+use sui_types::full_checkpoint_content::Checkpoint;
+use sui_types::full_checkpoint_content::CheckpointData;
 
+use crate::EpochEndData;
+use crate::KeyValueStoreWriter as _;
 use crate::bigtable::store::BigTableStore;
-use crate::{EpochEndData, KeyValueStoreWriter};
 
 /// Pipeline that writes epoch end data to BigTable.
 /// This is written when a new epoch starts (for the previous epoch).

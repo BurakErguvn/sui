@@ -5,30 +5,43 @@ mod handlers;
 
 use anyhow::Result;
 use async_trait::async_trait;
-pub use bigtable::client::BigTableClient;
-pub use bigtable::store::{BigTableConnection, BigTableStore};
-pub use handlers::{
-    CheckpointsPipeline, EpochEndBatch, EpochEndPipeline, EpochLegacyBatch, EpochLegacyPipeline,
-    EpochStartPipeline, ObjectTypesBatch, ObjectTypesPipeline, ObjectsBatch, ObjectsPipeline,
-    PrevEpochUpdate, TransactionsPipeline,
-};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
+use serde::Serialize;
 use sui_types::balance_change::BalanceChange;
 use sui_types::base_types::ObjectID;
 use sui_types::base_types::ObjectType;
 use sui_types::committee::EpochId;
 use sui_types::crypto::AuthorityStrongQuorumSignInfo;
-use sui_types::digests::{CheckpointDigest, TransactionDigest};
-use sui_types::effects::{TransactionEffects, TransactionEvents};
+use sui_types::digests::CheckpointDigest;
+use sui_types::digests::TransactionDigest;
+use sui_types::effects::TransactionEffects;
+use sui_types::effects::TransactionEvents;
 use sui_types::event::Event;
 use sui_types::full_checkpoint_content::CheckpointData;
-use sui_types::messages_checkpoint::{
-    CheckpointContents, CheckpointSequenceNumber, CheckpointSummary,
-};
+use sui_types::messages_checkpoint::CheckpointContents;
+use sui_types::messages_checkpoint::CheckpointSequenceNumber;
+use sui_types::messages_checkpoint::CheckpointSummary;
 use sui_types::messages_consensus::TimestampMs;
 use sui_types::object::Object;
-use sui_types::storage::{EpochInfo, ObjectKey};
+use sui_types::storage::EpochInfo;
+use sui_types::storage::ObjectKey;
 use sui_types::transaction::Transaction;
+
+pub use crate::bigtable::client::BigTableClient;
+pub use crate::bigtable::store::BigTableConnection;
+pub use crate::bigtable::store::BigTableStore;
+pub use crate::handlers::CheckpointsPipeline;
+pub use crate::handlers::EpochEndBatch;
+pub use crate::handlers::EpochEndPipeline;
+pub use crate::handlers::EpochLegacyBatch;
+pub use crate::handlers::EpochLegacyPipeline;
+pub use crate::handlers::EpochStartPipeline;
+pub use crate::handlers::ObjectTypesBatch;
+pub use crate::handlers::ObjectTypesPipeline;
+pub use crate::handlers::ObjectsBatch;
+pub use crate::handlers::ObjectsPipeline;
+pub use crate::handlers::PrevEpochUpdate;
+pub use crate::handlers::TransactionsPipeline;
 
 #[async_trait]
 pub trait KeyValueStoreReader {

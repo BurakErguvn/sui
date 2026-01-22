@@ -12,12 +12,15 @@ use std::time::Duration;
 
 use anyhow::Result;
 use async_trait::async_trait;
-use sui_indexer_alt_framework_store_traits::{
-    CommitterWatermark, Connection, PrunerWatermark, ReaderWatermark, Store,
-};
+use sui_indexer_alt_framework_store_traits::CommitterWatermark;
+use sui_indexer_alt_framework_store_traits::Connection;
+use sui_indexer_alt_framework_store_traits::PrunerWatermark;
+use sui_indexer_alt_framework_store_traits::ReaderWatermark;
+use sui_indexer_alt_framework_store_traits::Store;
 
-use super::client::BigTableClient;
-use crate::{KeyValueStoreReader, KeyValueStoreWriter, PipelineWatermark};
+use crate::KeyValueStoreReader as _;
+use crate::PipelineWatermark;
+use crate::bigtable::client::BigTableClient;
 
 /// A Store implementation backed by BigTable.
 #[derive(Clone)]

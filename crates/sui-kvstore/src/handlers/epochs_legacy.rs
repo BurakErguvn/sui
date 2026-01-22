@@ -3,15 +3,18 @@
 
 use std::sync::Arc;
 
-use anyhow::Context;
+use anyhow::Context as _;
 use sui_indexer_alt_framework::pipeline::Processor;
-use sui_indexer_alt_framework::pipeline::concurrent::{BatchStatus, Handler};
+use sui_indexer_alt_framework::pipeline::concurrent::BatchStatus;
+use sui_indexer_alt_framework::pipeline::concurrent::Handler;
 use sui_indexer_alt_framework_store_traits::Store;
-use sui_types::full_checkpoint_content::{Checkpoint, CheckpointData};
+use sui_types::full_checkpoint_content::Checkpoint;
+use sui_types::full_checkpoint_content::CheckpointData;
 use sui_types::storage::EpochInfo;
 
+use crate::KeyValueStoreReader as _;
+use crate::KeyValueStoreWriter as _;
 use crate::bigtable::store::BigTableStore;
-use crate::{KeyValueStoreReader, KeyValueStoreWriter};
 
 /// Pipeline that writes epoch data in the legacy format to BigTable.
 /// This maintains backwards compatibility during migration.

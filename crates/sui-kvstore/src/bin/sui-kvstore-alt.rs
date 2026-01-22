@@ -10,15 +10,22 @@ use std::time::Duration;
 
 use anyhow::Result;
 use clap::Parser;
-use sui_indexer_alt_framework::ingestion::{ClientArgs, IngestionConfig};
+use sui_indexer_alt_framework::Indexer;
+use sui_indexer_alt_framework::IndexerArgs;
+use sui_indexer_alt_framework::ingestion::ClientArgs;
+use sui_indexer_alt_framework::ingestion::IngestionConfig;
 use sui_indexer_alt_framework::pipeline::CommitterConfig;
 use sui_indexer_alt_framework::pipeline::concurrent::ConcurrentConfig;
-use sui_indexer_alt_framework::{Indexer, IndexerArgs};
 use sui_indexer_alt_metrics::MetricsArgs;
-use sui_kvstore::{
-    BigTableClient, BigTableStore, CheckpointsPipeline, EpochEndPipeline, EpochLegacyPipeline,
-    EpochStartPipeline, ObjectTypesPipeline, ObjectsPipeline, TransactionsPipeline,
-};
+use sui_kvstore::BigTableClient;
+use sui_kvstore::BigTableStore;
+use sui_kvstore::CheckpointsPipeline;
+use sui_kvstore::EpochEndPipeline;
+use sui_kvstore::EpochLegacyPipeline;
+use sui_kvstore::EpochStartPipeline;
+use sui_kvstore::ObjectTypesPipeline;
+use sui_kvstore::ObjectsPipeline;
+use sui_kvstore::TransactionsPipeline;
 use telemetry_subscribers::TelemetryConfig;
 use tracing::info;
 

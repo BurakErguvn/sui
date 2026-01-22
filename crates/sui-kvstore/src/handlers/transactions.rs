@@ -4,14 +4,16 @@
 use std::sync::Arc;
 
 use sui_indexer_alt_framework::pipeline::Processor;
-use sui_indexer_alt_framework::pipeline::concurrent::{BatchStatus, Handler};
+use sui_indexer_alt_framework::pipeline::concurrent::BatchStatus;
+use sui_indexer_alt_framework::pipeline::concurrent::Handler;
 use sui_indexer_alt_framework_store_traits::Store;
 use sui_types::balance_change::derive_balance_changes_2;
 use sui_types::full_checkpoint_content::Checkpoint;
 use sui_types::transaction::Transaction;
 
+use crate::KeyValueStoreWriter as _;
+use crate::TransactionData;
 use crate::bigtable::store::BigTableStore;
-use crate::{KeyValueStoreWriter, TransactionData};
 
 /// Pipeline that writes transactions to BigTable.
 pub struct TransactionsPipeline;
