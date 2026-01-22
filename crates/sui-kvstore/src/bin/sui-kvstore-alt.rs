@@ -3,8 +3,8 @@
 
 //! New kvstore binary using sui-indexer-alt-framework.
 //!
-//! This binary can run alongside the legacy kvstore binary during migration.
-//! Both write to the same BigTable tables and share the same watermark.
+//! This binary uses per-table pipelines with individual watermarks, enabling
+//! independent progress tracking and dual-write support during migration.
 
 use std::time::Duration;
 
@@ -15,7 +15,10 @@ use sui_indexer_alt_framework::pipeline::CommitterConfig;
 use sui_indexer_alt_framework::pipeline::concurrent::ConcurrentConfig;
 use sui_indexer_alt_framework::{Indexer, IndexerArgs};
 use sui_indexer_alt_metrics::MetricsArgs;
-use sui_kvstore::{BigTableClient, BigTableStore, KvStorePipeline};
+use sui_kvstore::{
+    BigTableClient, BigTableStore, CheckpointsPipeline, EpochEndPipeline, EpochLegacyPipeline,
+    EpochStartPipeline, ObjectTypesPipeline, ObjectsPipeline, TransactionsPipeline,
+};
 use telemetry_subscribers::TelemetryConfig;
 use tracing::info;
 
@@ -87,7 +90,7 @@ async fn main() -> Result<()> {
     )
     .await?;
 
-    // Register the kvstore pipeline
+    // Configure pipeline settings
     let config = ConcurrentConfig {
         committer: CommitterConfig {
             write_concurrency: args.write_concurrency,
@@ -96,9 +99,31 @@ async fn main() -> Result<()> {
         },
         ..Default::default()
     };
-    indexer.concurrent_pipeline(KvStorePipeline, config).await?;
 
-    info!("Indexer created");
+    // Register per-table pipelines
+    indexer
+        .concurrent_pipeline(ObjectsPipeline, config.clone())
+        .await?;
+    indexer
+        .concurrent_pipeline(TransactionsPipeline, config.clone())
+        .await?;
+    indexer
+        .concurrent_pipeline(CheckpointsPipeline, config.clone())
+        .await?;
+    indexer
+        .concurrent_pipeline(ObjectTypesPipeline, config.clone())
+        .await?;
+    indexer
+        .concurrent_pipeline(EpochStartPipeline, config.clone())
+        .await?;
+    indexer
+        .concurrent_pipeline(EpochEndPipeline, config.clone())
+        .await?;
+    indexer
+        .concurrent_pipeline(EpochLegacyPipeline, config)
+        .await?;
+
+    info!("Indexer created with {} pipelines", 7);
 
     // Run the indexer
     let metrics_handle = metrics_service.run().await?;

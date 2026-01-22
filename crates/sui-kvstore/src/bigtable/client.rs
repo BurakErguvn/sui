@@ -15,7 +15,7 @@ use gcp_auth::{Token, TokenProvider};
 use http::{HeaderValue, Request, Response};
 use prometheus::Registry;
 use sui_types::{
-    base_types::{EpochId, ObjectID, TransactionDigest},
+    base_types::{EpochId, ObjectID, ObjectType, TransactionDigest},
     digests::CheckpointDigest,
     effects::TransactionEvents,
     full_checkpoint_content::CheckpointData,
@@ -44,7 +44,8 @@ use crate::bigtable::proto::bigtable::v2::{
     request_stats::StatsView, row_range::EndKey,
 };
 use crate::{
-    Checkpoint, KeyValueStoreReader, KeyValueStoreWriter, TransactionData, TransactionEventsData,
+    Checkpoint, EpochEndData, EpochStartData, KeyValueStoreReader, KeyValueStoreWriter,
+    PipelineWatermark, TransactionData, TransactionEventsData,
 };
 
 const OBJECTS_TABLE: &str = "objects";
@@ -65,6 +66,14 @@ const EFFECTS_COLUMN_QUALIFIER: &str = "ef";
 const EVENTS_COLUMN_QUALIFIER: &str = "ev";
 const TIMESTAMP_COLUMN_QUALIFIER: &str = "ts";
 const CHECKPOINT_NUMBER_COLUMN_QUALIFIER: &str = "cn";
+const TRANSACTION_DATA_COLUMN_QUALIFIER: &str = "txd";
+const SIGNATURES_COLUMN_QUALIFIER: &str = "sigs";
+const BALANCE_CHANGES_COLUMN_QUALIFIER: &str = "balance_changes";
+const UNCHANGED_LOADED_RUNTIME_OBJECTS_COLUMN_QUALIFIER: &str = "unchanged_loaded_objects";
+const EPOCH_START_COLUMN_QUALIFIER: &str = "start";
+const EPOCH_END_COLUMN_QUALIFIER: &str = "end";
+const OBJECT_TYPES_TABLE: &str = "object_types";
+const WATERMARKS_TABLE: &str = "watermarks";
 
 type Bytes = Vec<u8>;
 
@@ -122,6 +131,22 @@ impl KeyValueStoreWriter for BigTableClient {
                 (
                     CHECKPOINT_NUMBER_COLUMN_QUALIFIER,
                     bcs::to_bytes(&transaction.checkpoint_number)?,
+                ),
+                (
+                    TRANSACTION_DATA_COLUMN_QUALIFIER,
+                    bcs::to_bytes(&transaction.transaction.data().intent_message().value)?,
+                ),
+                (
+                    SIGNATURES_COLUMN_QUALIFIER,
+                    bcs::to_bytes(transaction.transaction.data().tx_signatures())?,
+                ),
+                (
+                    BALANCE_CHANGES_COLUMN_QUALIFIER,
+                    bcs::to_bytes(&transaction.balance_changes)?,
+                ),
+                (
+                    UNCHANGED_LOADED_RUNTIME_OBJECTS_COLUMN_QUALIFIER,
+                    bcs::to_bytes(&transaction.unchanged_loaded_runtime_objects)?,
                 ),
             ];
             items.push((transaction.transaction.digest().inner().to_vec(), cells));
@@ -191,6 +216,92 @@ impl KeyValueStoreWriter for BigTableClient {
         )
         .await
     }
+
+    async fn save_object_types(
+        &mut self,
+        object_types: &[(ObjectID, ObjectType)],
+        timestamp_ms: TimestampMs,
+    ) -> Result<()> {
+        let items: Vec<_> = object_types
+            .iter()
+            .map(|(object_id, object_type)| {
+                Ok((
+                    object_id.to_vec(),
+                    vec![(DEFAULT_COLUMN_QUALIFIER, bcs::to_bytes(object_type)?)],
+                ))
+            })
+            .collect::<Result<_>>()?;
+        self.multi_set(OBJECT_TYPES_TABLE, items, Some(timestamp_ms))
+            .await
+    }
+
+    async fn save_epoch_start(&mut self, epoch: &EpochStartData) -> Result<()> {
+        let key = epoch.epoch.to_be_bytes().to_vec();
+        self.multi_set(
+            EPOCHS_TABLE,
+            [(
+                key,
+                vec![(EPOCH_START_COLUMN_QUALIFIER, bcs::to_bytes(epoch)?)],
+            )],
+            epoch.start_timestamp_ms,
+        )
+        .await
+    }
+
+    async fn save_epoch_end(&mut self, epoch_id: u64, end_data: &EpochEndData) -> Result<()> {
+        let key = epoch_id.to_be_bytes().to_vec();
+        self.multi_set(
+            EPOCHS_TABLE,
+            [(
+                key,
+                vec![(EPOCH_END_COLUMN_QUALIFIER, bcs::to_bytes(end_data)?)],
+            )],
+            end_data.end_timestamp_ms,
+        )
+        .await
+    }
+}
+
+const WATERMARK_COLUMN_QUALIFIER: &str = "w";
+
+impl BigTableClient {
+    /// Get the pipeline watermark from the watermarks table.
+    pub async fn get_pipeline_watermark(
+        &mut self,
+        pipeline: &str,
+    ) -> Result<Option<PipelineWatermark>> {
+        let key = pipeline.as_bytes().to_vec();
+        match self
+            .multi_get(WATERMARKS_TABLE, vec![key], None)
+            .await?
+            .pop()
+        {
+            Some((_, mut row)) => row
+                .pop()
+                .map(|(_, value)| bcs::from_bytes(&value))
+                .transpose()
+                .context("failed to deserialize pipeline watermark"),
+            None => Ok(None),
+        }
+    }
+
+    /// Set the pipeline watermark in the watermarks table.
+    pub async fn set_pipeline_watermark(
+        &mut self,
+        pipeline: &str,
+        watermark: &PipelineWatermark,
+    ) -> Result<()> {
+        let key = pipeline.as_bytes().to_vec();
+        self.multi_set(
+            WATERMARKS_TABLE,
+            [(
+                key,
+                vec![(WATERMARK_COLUMN_QUALIFIER, bcs::to_bytes(watermark)?)],
+            )],
+            Some(watermark.timestamp_ms_hi_inclusive),
+        )
+        .await
+    }
 }
 
 #[async_trait]
@@ -237,6 +348,8 @@ impl KeyValueStoreReader for BigTableClient {
                 events: events.context("events field is missing")?,
                 timestamp,
                 checkpoint_number,
+                balance_changes: Vec::new(),
+                unchanged_loaded_runtime_objects: Vec::new(),
             })
         }
         Ok(result)

@@ -7,9 +7,15 @@ use anyhow::Result;
 use async_trait::async_trait;
 pub use bigtable::client::BigTableClient;
 pub use bigtable::store::{BigTableConnection, BigTableStore};
-pub use handlers::KvStorePipeline;
+pub use handlers::{
+    CheckpointsPipeline, EpochEndBatch, EpochEndPipeline, EpochLegacyBatch, EpochLegacyPipeline,
+    EpochStartPipeline, ObjectTypesBatch, ObjectTypesPipeline, ObjectsBatch, ObjectsPipeline,
+    PrevEpochUpdate, TransactionsPipeline,
+};
 use serde::{Deserialize, Serialize};
+use sui_types::balance_change::BalanceChange;
 use sui_types::base_types::ObjectID;
+use sui_types::base_types::ObjectType;
 use sui_types::committee::EpochId;
 use sui_types::crypto::AuthorityStrongQuorumSignInfo;
 use sui_types::digests::{CheckpointDigest, TransactionDigest};
@@ -57,6 +63,13 @@ pub trait KeyValueStoreWriter {
     async fn save_checkpoint(&mut self, checkpoint: &CheckpointData) -> Result<()>;
     async fn save_watermark(&mut self, watermark: CheckpointSequenceNumber) -> Result<()>;
     async fn save_epoch(&mut self, epoch: EpochInfo) -> Result<()>;
+    async fn save_object_types(
+        &mut self,
+        object_types: &[(ObjectID, ObjectType)],
+        timestamp_ms: TimestampMs,
+    ) -> Result<()>;
+    async fn save_epoch_start(&mut self, epoch: &EpochStartData) -> Result<()>;
+    async fn save_epoch_end(&mut self, epoch_id: u64, end_data: &EpochEndData) -> Result<()>;
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -73,6 +86,8 @@ pub struct TransactionData {
     pub events: Option<TransactionEvents>,
     pub checkpoint_number: CheckpointSequenceNumber,
     pub timestamp: u64,
+    pub balance_changes: Vec<BalanceChange>,
+    pub unchanged_loaded_runtime_objects: Vec<ObjectKey>,
 }
 
 /// Partial transaction and events for when we only need transaction content for events
@@ -80,4 +95,67 @@ pub struct TransactionData {
 pub struct TransactionEventsData {
     pub events: Vec<Event>,
     pub timestamp_ms: u64,
+}
+
+/// Data written at epoch start (before transactions are processed)
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct EpochStartData {
+    pub epoch: u64,
+    pub protocol_version: Option<u64>,
+    pub start_timestamp_ms: Option<u64>,
+    pub start_checkpoint: Option<u64>,
+    pub reference_gas_price: Option<u64>,
+    pub system_state: Option<sui_types::sui_system_state::SuiSystemState>,
+}
+
+impl From<&EpochInfo> for EpochStartData {
+    fn from(info: &EpochInfo) -> Self {
+        Self {
+            epoch: info.epoch,
+            protocol_version: info.protocol_version,
+            start_timestamp_ms: info.start_timestamp_ms,
+            start_checkpoint: info.start_checkpoint,
+            reference_gas_price: info.reference_gas_price,
+            system_state: info.system_state.clone(),
+        }
+    }
+}
+
+/// Data written at epoch end (after the last transaction of the epoch)
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct EpochEndData {
+    pub end_timestamp_ms: Option<u64>,
+    pub end_checkpoint: Option<u64>,
+}
+
+/// Serializable watermark for per-pipeline tracking in BigTable.
+/// Mirrors the framework's CommitterWatermark type.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PipelineWatermark {
+    pub epoch_hi_inclusive: u64,
+    pub checkpoint_hi_inclusive: u64,
+    pub tx_hi: u64,
+    pub timestamp_ms_hi_inclusive: u64,
+}
+
+impl From<sui_indexer_alt_framework_store_traits::CommitterWatermark> for PipelineWatermark {
+    fn from(w: sui_indexer_alt_framework_store_traits::CommitterWatermark) -> Self {
+        Self {
+            epoch_hi_inclusive: w.epoch_hi_inclusive,
+            checkpoint_hi_inclusive: w.checkpoint_hi_inclusive,
+            tx_hi: w.tx_hi,
+            timestamp_ms_hi_inclusive: w.timestamp_ms_hi_inclusive,
+        }
+    }
+}
+
+impl From<PipelineWatermark> for sui_indexer_alt_framework_store_traits::CommitterWatermark {
+    fn from(w: PipelineWatermark) -> Self {
+        Self {
+            epoch_hi_inclusive: w.epoch_hi_inclusive,
+            checkpoint_hi_inclusive: w.checkpoint_hi_inclusive,
+            tx_hi: w.tx_hi,
+            timestamp_ms_hi_inclusive: w.timestamp_ms_hi_inclusive,
+        }
+    }
 }

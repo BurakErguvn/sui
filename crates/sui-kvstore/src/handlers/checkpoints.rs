@@ -8,41 +8,38 @@ use sui_indexer_alt_framework::pipeline::concurrent::{BatchStatus, Handler};
 use sui_indexer_alt_framework_store_traits::Store;
 use sui_types::full_checkpoint_content::{Checkpoint, CheckpointData};
 
+use crate::KeyValueStoreWriter;
 use crate::bigtable::store::BigTableStore;
 
-/// Pipeline that writes checkpoint data to BigTable.
-/// Mirrors the behavior of the legacy KvWorker.
-pub struct KvStorePipeline;
+/// Pipeline that writes checkpoint summaries to BigTable.
+pub struct CheckpointsPipeline;
 
 #[async_trait::async_trait]
-impl Processor for KvStorePipeline {
-    const NAME: &'static str = "kvstore";
+impl Processor for CheckpointsPipeline {
+    const NAME: &'static str = "kvstore_checkpoints";
     type Value = CheckpointData;
 
     async fn process(&self, checkpoint: &Arc<Checkpoint>) -> anyhow::Result<Vec<Self::Value>> {
-        // Convert from new Checkpoint type to legacy CheckpointData
-        Ok(vec![checkpoint.as_ref().clone().into()])
+        let checkpoint_data: CheckpointData = checkpoint.as_ref().clone().into();
+        Ok(vec![checkpoint_data])
     }
 }
 
 #[async_trait::async_trait]
-impl Handler for KvStorePipeline {
+impl Handler for CheckpointsPipeline {
     type Store = BigTableStore;
-    type Batch = Option<CheckpointData>;
+    type Batch = Vec<CheckpointData>;
 
     fn batch(
         &self,
         batch: &mut Self::Batch,
         values: &mut std::vec::IntoIter<Self::Value>,
     ) -> BatchStatus {
-        // Take one checkpoint at a time. Combined with write_concurrency,
-        // this allows multiple checkpoints in flight while ensuring retries
-        // only affect a single checkpoint.
-        if batch.is_none() && values.len() > 0 {
-            *batch = values.next();
-            BatchStatus::Ready
-        } else {
+        batch.extend(values);
+        if batch.is_empty() {
             BatchStatus::Pending
+        } else {
+            BatchStatus::Ready
         }
     }
 
@@ -51,11 +48,9 @@ impl Handler for KvStorePipeline {
         batch: &Self::Batch,
         conn: &mut <Self::Store as Store>::Connection<'a>,
     ) -> anyhow::Result<usize> {
-        if let Some(checkpoint) = batch {
-            conn.process_checkpoint(checkpoint).await?;
-            Ok(1)
-        } else {
-            Ok(0)
+        for checkpoint in batch {
+            conn.client().save_checkpoint(checkpoint).await?;
         }
+        Ok(batch.len())
     }
 }
