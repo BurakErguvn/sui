@@ -42,18 +42,18 @@ impl Processor for ObjectsPipeline {
 #[async_trait::async_trait]
 impl Handler for ObjectsPipeline {
     type Store = BigTableStore;
-    type Batch = Vec<ObjectsBatch>;
+    type Batch = Option<ObjectsBatch>;
 
     fn batch(
         &self,
         batch: &mut Self::Batch,
         values: &mut std::vec::IntoIter<Self::Value>,
     ) -> BatchStatus {
-        batch.extend(values);
-        if batch.is_empty() {
-            BatchStatus::Pending
-        } else {
+        if let Some(value) = values.next() {
+            *batch = Some(value);
             BatchStatus::Ready
+        } else {
+            BatchStatus::Pending
         }
     }
 
@@ -62,14 +62,13 @@ impl Handler for ObjectsPipeline {
         batch: &Self::Batch,
         conn: &mut <Self::Store as Store>::Connection<'a>,
     ) -> anyhow::Result<usize> {
-        let mut count = 0;
-        for objects_batch in batch {
-            let object_refs: Vec<_> = objects_batch.objects.iter().collect();
-            conn.client()
-                .save_objects(&object_refs, objects_batch.timestamp_ms)
-                .await?;
-            count += objects_batch.objects.len();
-        }
-        Ok(count)
+        let Some(batch) = batch else {
+            return Ok(0);
+        };
+        let object_refs: Vec<_> = batch.objects.iter().collect();
+        conn.client()
+            .save_objects(&object_refs, batch.timestamp_ms)
+            .await?;
+        Ok(batch.objects.len())
     }
 }

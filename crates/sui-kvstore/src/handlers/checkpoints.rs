@@ -30,18 +30,18 @@ impl Processor for CheckpointsPipeline {
 #[async_trait::async_trait]
 impl Handler for CheckpointsPipeline {
     type Store = BigTableStore;
-    type Batch = Vec<CheckpointData>;
+    type Batch = Option<CheckpointData>;
 
     fn batch(
         &self,
         batch: &mut Self::Batch,
         values: &mut std::vec::IntoIter<Self::Value>,
     ) -> BatchStatus {
-        batch.extend(values);
-        if batch.is_empty() {
-            BatchStatus::Pending
-        } else {
+        if let Some(value) = values.next() {
+            *batch = Some(value);
             BatchStatus::Ready
+        } else {
+            BatchStatus::Pending
         }
     }
 
@@ -50,9 +50,10 @@ impl Handler for CheckpointsPipeline {
         batch: &Self::Batch,
         conn: &mut <Self::Store as Store>::Connection<'a>,
     ) -> anyhow::Result<usize> {
-        for checkpoint in batch {
-            conn.client().save_checkpoint(checkpoint).await?;
-        }
-        Ok(batch.len())
+        let Some(checkpoint) = batch else {
+            return Ok(0);
+        };
+        conn.client().save_checkpoint(checkpoint).await?;
+        Ok(1)
     }
 }

@@ -64,18 +64,18 @@ impl Processor for EpochLegacyPipeline {
 #[async_trait::async_trait]
 impl Handler for EpochLegacyPipeline {
     type Store = BigTableStore;
-    type Batch = Vec<EpochLegacyBatch>;
+    type Batch = Option<EpochLegacyBatch>;
 
     fn batch(
         &self,
         batch: &mut Self::Batch,
         values: &mut std::vec::IntoIter<Self::Value>,
     ) -> BatchStatus {
-        batch.extend(values);
-        if batch.is_empty() {
-            BatchStatus::Pending
-        } else {
+        if let Some(value) = values.next() {
+            *batch = Some(value);
             BatchStatus::Ready
+        } else {
+            BatchStatus::Pending
         }
     }
 
@@ -84,29 +84,31 @@ impl Handler for EpochLegacyPipeline {
         batch: &Self::Batch,
         conn: &mut <Self::Store as Store>::Connection<'a>,
     ) -> anyhow::Result<usize> {
-        for epoch_batch in batch {
-            // Update previous epoch with end info if needed
-            if let Some(prev_update) = &epoch_batch.prev_epoch_update {
-                let mut prev = conn
-                    .client()
-                    .get_epoch(prev_update.epoch_id)
-                    .await?
-                    .with_context(|| {
-                        format!(
-                            "previous epoch {} not found when processing epoch {}",
-                            prev_update.epoch_id, epoch_batch.epoch_info.epoch
-                        )
-                    })?;
-                prev.end_checkpoint = prev_update.end_checkpoint;
-                prev.end_timestamp_ms = prev_update.end_timestamp_ms;
-                conn.client().save_epoch(prev).await?;
-            }
+        let Some(epoch_batch) = batch else {
+            return Ok(0);
+        };
 
-            // Write the new epoch info
-            conn.client()
-                .save_epoch(epoch_batch.epoch_info.clone())
-                .await?;
+        // Update previous epoch with end info if needed
+        if let Some(prev_update) = &epoch_batch.prev_epoch_update {
+            let mut prev = conn
+                .client()
+                .get_epoch(prev_update.epoch_id)
+                .await?
+                .with_context(|| {
+                    format!(
+                        "previous epoch {} not found when processing epoch {}",
+                        prev_update.epoch_id, epoch_batch.epoch_info.epoch
+                    )
+                })?;
+            prev.end_checkpoint = prev_update.end_checkpoint;
+            prev.end_timestamp_ms = prev_update.end_timestamp_ms;
+            conn.client().save_epoch(prev).await?;
         }
-        Ok(batch.len())
+
+        // Write the new epoch info
+        conn.client()
+            .save_epoch(epoch_batch.epoch_info.clone())
+            .await?;
+        Ok(1)
     }
 }

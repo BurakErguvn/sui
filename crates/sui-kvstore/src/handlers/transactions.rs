@@ -18,10 +18,15 @@ use crate::bigtable::store::BigTableStore;
 /// Pipeline that writes transactions to BigTable.
 pub struct TransactionsPipeline;
 
+/// All transactions from a single checkpoint.
+pub struct TransactionsBatch {
+    pub transactions: Vec<TransactionData>,
+}
+
 #[async_trait::async_trait]
 impl Processor for TransactionsPipeline {
     const NAME: &'static str = "kvstore_transactions";
-    type Value = TransactionData;
+    type Value = TransactionsBatch;
 
     async fn process(&self, checkpoint: &Arc<Checkpoint>) -> anyhow::Result<Vec<Self::Value>> {
         let mut transactions = Vec::with_capacity(checkpoint.transactions.len());
@@ -44,25 +49,28 @@ impl Processor for TransactionsPipeline {
             });
         }
 
-        Ok(transactions)
+        if transactions.is_empty() {
+            return Ok(vec![]);
+        }
+        Ok(vec![TransactionsBatch { transactions }])
     }
 }
 
 #[async_trait::async_trait]
 impl Handler for TransactionsPipeline {
     type Store = BigTableStore;
-    type Batch = Vec<TransactionData>;
+    type Batch = Option<TransactionsBatch>;
 
     fn batch(
         &self,
         batch: &mut Self::Batch,
         values: &mut std::vec::IntoIter<Self::Value>,
     ) -> BatchStatus {
-        batch.extend(values);
-        if batch.is_empty() {
-            BatchStatus::Pending
-        } else {
+        if let Some(value) = values.next() {
+            *batch = Some(value);
             BatchStatus::Ready
+        } else {
+            BatchStatus::Pending
         }
     }
 
@@ -71,10 +79,10 @@ impl Handler for TransactionsPipeline {
         batch: &Self::Batch,
         conn: &mut <Self::Store as Store>::Connection<'a>,
     ) -> anyhow::Result<usize> {
-        if batch.is_empty() {
+        let Some(batch) = batch else {
             return Ok(0);
-        }
-        conn.client().save_transactions(batch).await?;
-        Ok(batch.len())
+        };
+        conn.client().save_transactions(&batch.transactions).await?;
+        Ok(batch.transactions.len())
     }
 }

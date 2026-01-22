@@ -35,18 +35,18 @@ impl Processor for EpochStartPipeline {
 #[async_trait::async_trait]
 impl Handler for EpochStartPipeline {
     type Store = BigTableStore;
-    type Batch = Vec<EpochStartData>;
+    type Batch = Option<EpochStartData>;
 
     fn batch(
         &self,
         batch: &mut Self::Batch,
         values: &mut std::vec::IntoIter<Self::Value>,
     ) -> BatchStatus {
-        batch.extend(values);
-        if batch.is_empty() {
-            BatchStatus::Pending
-        } else {
+        if let Some(value) = values.next() {
+            *batch = Some(value);
             BatchStatus::Ready
+        } else {
+            BatchStatus::Pending
         }
     }
 
@@ -55,9 +55,10 @@ impl Handler for EpochStartPipeline {
         batch: &Self::Batch,
         conn: &mut <Self::Store as Store>::Connection<'a>,
     ) -> anyhow::Result<usize> {
-        for epoch_start in batch {
-            conn.client().save_epoch_start(epoch_start).await?;
-        }
-        Ok(batch.len())
+        let Some(epoch_start) = batch else {
+            return Ok(0);
+        };
+        conn.client().save_epoch_start(epoch_start).await?;
+        Ok(1)
     }
 }
