@@ -8,7 +8,6 @@ use sui_indexer_alt_framework::pipeline::concurrent::BatchStatus;
 use sui_indexer_alt_framework::pipeline::concurrent::Handler;
 use sui_indexer_alt_framework_store_traits::Store;
 use sui_types::full_checkpoint_content::Checkpoint;
-use sui_types::full_checkpoint_content::CheckpointData;
 
 use crate::EpochStartData;
 use crate::KeyValueStoreWriter as _;
@@ -23,9 +22,7 @@ impl Processor for EpochStartPipeline {
     type Value = EpochStartData;
 
     async fn process(&self, checkpoint: &Arc<Checkpoint>) -> anyhow::Result<Vec<Self::Value>> {
-        let checkpoint_data: CheckpointData = checkpoint.as_ref().clone().into();
-
-        match checkpoint_data.epoch_info()? {
+        match checkpoint.epoch_info()? {
             Some(epoch_info) => Ok(vec![EpochStartData::from(&epoch_info)]),
             None => Ok(vec![]),
         }
