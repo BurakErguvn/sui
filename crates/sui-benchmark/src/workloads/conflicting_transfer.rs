@@ -51,6 +51,7 @@ pub struct SoftBundleConflictingTransferPayload {
     reference_gas_price: u64,
 }
 
+#[async_trait]
 impl Payload for SoftBundleConflictingTransferPayload {
     fn make_new_payload(&mut self, _effects: &crate::ExecutionEffects) {
         // State updates are handled in handle_batch_results()
@@ -66,7 +67,7 @@ impl Payload for SoftBundleConflictingTransferPayload {
         true
     }
 
-    fn make_transaction_batch(&mut self) -> Vec<Transaction> {
+    async fn make_transaction_batch(&mut self) -> Vec<Transaction> {
         // Create N transactions all trying to transfer the same object
         let transactions: Vec<Transaction> = (0..self.gas_objects.len())
             .map(|i| self.create_transfer_transaction(i))
