@@ -52,28 +52,45 @@ const OBJECTS_TABLE: &str = "objects";
 const TRANSACTIONS_TABLE: &str = "transactions";
 const CHECKPOINTS_TABLE: &str = "checkpoints";
 const CHECKPOINTS_BY_DIGEST_TABLE: &str = "checkpoints_by_digest";
+const EPOCHS_TABLE: &str = "epochs";
+const OBJECT_TYPES_TABLE: &str = "object_types";
+const WATERMARKS_TABLE: &str = "watermarks";
+
+// Deprecated: Legacy watermark tables, replaced by per-pipeline WATERMARKS_TABLE.
+// WATERMARK_TABLE stores checkpoint numbers as row keys (scan to find latest).
+// WATERMARK_ALT_TABLE stores checkpoint number at row key [0] (single read).
+// Both are still written for backwards compatibility during migration.
 const WATERMARK_TABLE: &str = "watermark";
 const WATERMARK_ALT_TABLE: &str = "watermark_alt";
-const EPOCHS_TABLE: &str = "epochs";
 
 const COLUMN_FAMILY_NAME: &str = "sui";
 const DEFAULT_COLUMN_QUALIFIER: &str = "";
+
+// Checkpoint table column qualifiers
 const CHECKPOINT_SUMMARY_COLUMN_QUALIFIER: &str = "s";
 const CHECKPOINT_SIGNATURES_COLUMN_QUALIFIER: &str = "sg";
 const CHECKPOINT_CONTENTS_COLUMN_QUALIFIER: &str = "c";
+
+// Transaction table column qualifiers
+const TRANSACTION_EFFECTS_COLUMN_QUALIFIER: &str = "ef";
+const TRANSACTION_EVENTS_COLUMN_QUALIFIER: &str = "ev";
+const TRANSACTION_TIMESTAMP_COLUMN_QUALIFIER: &str = "ts";
+const TRANSACTION_CHECKPOINT_NUMBER_COLUMN_QUALIFIER: &str = "cn";
+const TRANSACTION_DATA_COLUMN_QUALIFIER: &str = "td";
+const TRANSACTION_SIGNATURES_COLUMN_QUALIFIER: &str = "sg";
+const TRANSACTION_BALANCE_CHANGES_COLUMN_QUALIFIER: &str = "bc";
+const TRANSACTION_UNCHANGED_LOADED_COLUMN_QUALIFIER: &str = "ul";
+// Deprecated: Full Transaction (data+sigs combined). Use td+sg columns instead.
 const TRANSACTION_COLUMN_QUALIFIER: &str = "tx";
-const EFFECTS_COLUMN_QUALIFIER: &str = "ef";
-const EVENTS_COLUMN_QUALIFIER: &str = "ev";
-const TIMESTAMP_COLUMN_QUALIFIER: &str = "ts";
-const CHECKPOINT_NUMBER_COLUMN_QUALIFIER: &str = "cn";
-const TRANSACTION_DATA_COLUMN_QUALIFIER: &str = "txd";
-const SIGNATURES_COLUMN_QUALIFIER: &str = "sigs";
-const BALANCE_CHANGES_COLUMN_QUALIFIER: &str = "balance_changes";
-const UNCHANGED_LOADED_RUNTIME_OBJECTS_COLUMN_QUALIFIER: &str = "unchanged_loaded_objects";
+
+// Epoch table column qualifiers
+// Note: The default column ("") stores full EpochInfo for backwards compat.
+// New code should use start/end columns for incremental epoch data writes.
 const EPOCH_START_COLUMN_QUALIFIER: &str = "start";
 const EPOCH_END_COLUMN_QUALIFIER: &str = "end";
-const OBJECT_TYPES_TABLE: &str = "object_types";
-const WATERMARKS_TABLE: &str = "watermarks";
+
+// Watermarks table column qualifiers
+const WATERMARK_COLUMN_QUALIFIER: &str = "w";
 
 type Bytes = Vec<u8>;
 
@@ -115,21 +132,25 @@ impl KeyValueStoreWriter for BigTableClient {
         for transaction in transactions {
             timestamp_ms = Some(transaction.timestamp);
             let cells = vec![
+                // Deprecated: full transaction for backwards compat (use td+sg columns)
                 (
                     TRANSACTION_COLUMN_QUALIFIER,
                     bcs::to_bytes(&transaction.transaction)?,
                 ),
                 (
-                    EFFECTS_COLUMN_QUALIFIER,
+                    TRANSACTION_EFFECTS_COLUMN_QUALIFIER,
                     bcs::to_bytes(&transaction.effects)?,
                 ),
-                (EVENTS_COLUMN_QUALIFIER, bcs::to_bytes(&transaction.events)?),
                 (
-                    TIMESTAMP_COLUMN_QUALIFIER,
+                    TRANSACTION_EVENTS_COLUMN_QUALIFIER,
+                    bcs::to_bytes(&transaction.events)?,
+                ),
+                (
+                    TRANSACTION_TIMESTAMP_COLUMN_QUALIFIER,
                     bcs::to_bytes(&transaction.timestamp)?,
                 ),
                 (
-                    CHECKPOINT_NUMBER_COLUMN_QUALIFIER,
+                    TRANSACTION_CHECKPOINT_NUMBER_COLUMN_QUALIFIER,
                     bcs::to_bytes(&transaction.checkpoint_number)?,
                 ),
                 (
@@ -137,15 +158,15 @@ impl KeyValueStoreWriter for BigTableClient {
                     bcs::to_bytes(&transaction.transaction.data().intent_message().value)?,
                 ),
                 (
-                    SIGNATURES_COLUMN_QUALIFIER,
+                    TRANSACTION_SIGNATURES_COLUMN_QUALIFIER,
                     bcs::to_bytes(transaction.transaction.data().tx_signatures())?,
                 ),
                 (
-                    BALANCE_CHANGES_COLUMN_QUALIFIER,
+                    TRANSACTION_BALANCE_CHANGES_COLUMN_QUALIFIER,
                     bcs::to_bytes(&transaction.balance_changes)?,
                 ),
                 (
-                    UNCHANGED_LOADED_RUNTIME_OBJECTS_COLUMN_QUALIFIER,
+                    TRANSACTION_UNCHANGED_LOADED_COLUMN_QUALIFIER,
                     bcs::to_bytes(&transaction.unchanged_loaded_runtime_objects)?,
                 ),
             ];
@@ -185,6 +206,7 @@ impl KeyValueStoreWriter for BigTableClient {
         .await
     }
 
+    /// Deprecated: Writes to legacy watermark tables. Use set_pipeline_watermark instead.
     async fn save_watermark(&mut self, watermark: CheckpointSequenceNumber) -> Result<()> {
         let watermark_bytes = watermark.to_be_bytes().to_vec();
         self.multi_set(
@@ -204,6 +226,7 @@ impl KeyValueStoreWriter for BigTableClient {
         .await
     }
 
+    /// Deprecated: Writes full EpochInfo. Use save_epoch_start/save_epoch_end instead.
     async fn save_epoch(&mut self, epoch: EpochInfo) -> Result<()> {
         let key = epoch.epoch.to_be_bytes().to_vec();
         self.multi_set(
@@ -261,8 +284,6 @@ impl KeyValueStoreWriter for BigTableClient {
         .await
     }
 }
-
-const WATERMARK_COLUMN_QUALIFIER: &str = "w";
 
 impl BigTableClient {
     /// Get the pipeline watermark from the watermarks table.
@@ -333,10 +354,12 @@ impl KeyValueStoreReader for BigTableClient {
             for (column, value) in row {
                 match std::str::from_utf8(&column)? {
                     TRANSACTION_COLUMN_QUALIFIER => transaction = Some(bcs::from_bytes(&value)?),
-                    EFFECTS_COLUMN_QUALIFIER => effects = Some(bcs::from_bytes(&value)?),
-                    EVENTS_COLUMN_QUALIFIER => events = Some(bcs::from_bytes(&value)?),
-                    TIMESTAMP_COLUMN_QUALIFIER => timestamp = bcs::from_bytes(&value)?,
-                    CHECKPOINT_NUMBER_COLUMN_QUALIFIER => {
+                    TRANSACTION_EFFECTS_COLUMN_QUALIFIER => {
+                        effects = Some(bcs::from_bytes(&value)?)
+                    }
+                    TRANSACTION_EVENTS_COLUMN_QUALIFIER => events = Some(bcs::from_bytes(&value)?),
+                    TRANSACTION_TIMESTAMP_COLUMN_QUALIFIER => timestamp = bcs::from_bytes(&value)?,
+                    TRANSACTION_CHECKPOINT_NUMBER_COLUMN_QUALIFIER => {
                         checkpoint_number = bcs::from_bytes(&value)?
                     }
                     _ => error!("unexpected column {:?} in transactions table", column),
@@ -504,7 +527,7 @@ impl KeyValueStoreReader for BigTableClient {
                 .collect(),
             Some(RowFilter {
                 filter: Some(Filter::ColumnQualifierRegexFilter(
-                    format!("^({EVENTS_COLUMN_QUALIFIER}|{TIMESTAMP_COLUMN_QUALIFIER})$").into(),
+                    format!("^({TRANSACTION_EVENTS_COLUMN_QUALIFIER}|{TRANSACTION_TIMESTAMP_COLUMN_QUALIFIER})$").into(),
                 )),
             }),
         );
@@ -515,8 +538,12 @@ impl KeyValueStoreReader for BigTableClient {
             let mut timestamp_ms = 0;
             for (column, value) in row {
                 match std::str::from_utf8(&column)? {
-                    EVENTS_COLUMN_QUALIFIER => transaction_events = Some(bcs::from_bytes(&value)?),
-                    TIMESTAMP_COLUMN_QUALIFIER => timestamp_ms = bcs::from_bytes(&value)?,
+                    TRANSACTION_EVENTS_COLUMN_QUALIFIER => {
+                        transaction_events = Some(bcs::from_bytes(&value)?)
+                    }
+                    TRANSACTION_TIMESTAMP_COLUMN_QUALIFIER => {
+                        timestamp_ms = bcs::from_bytes(&value)?
+                    }
                     _ => error!("unexpected column {:?} in transactions table", column),
                 }
             }
