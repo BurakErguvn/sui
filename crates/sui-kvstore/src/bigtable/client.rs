@@ -359,7 +359,7 @@ impl KeyValueStoreReader for BigTableClient {
     async fn get_latest_object(&mut self, object_id: &ObjectID) -> Result<Option<Object>> {
         let upper_limit = Self::raw_object_key(&ObjectKey::max_for_id(object_id))?;
         if let Some((_, row)) = self
-            .reversed_scan(tables::objects::NAME, upper_limit)
+            .reversed_scan(tables::objects::NAME, upper_limit, None)
             .await?
             .pop()
             && let Some((_, value)) = row.into_iter().next()
@@ -371,9 +371,13 @@ impl KeyValueStoreReader for BigTableClient {
 
     async fn get_epoch(&mut self, epoch_id: EpochId) -> Result<Option<EpochInfo>> {
         let key = epoch_id.to_be_bytes().to_vec();
+        // Filter to only read DEFAULT_COLUMN (empty string) to avoid reading START/END columns
+        let filter = Some(RowFilter {
+            filter: Some(Filter::ColumnQualifierRegexFilter("^$".into())),
+        });
         Ok(
             match self
-                .multi_get(tables::epochs::NAME, vec![key], None)
+                .multi_get(tables::epochs::NAME, vec![key], filter)
                 .await?
                 .pop()
             {
@@ -388,9 +392,13 @@ impl KeyValueStoreReader for BigTableClient {
 
     async fn get_latest_epoch(&mut self) -> Result<Option<EpochInfo>> {
         let upper_limit = u64::MAX.to_be_bytes().to_vec();
+        // Filter to only read DEFAULT_COLUMN (empty string) to avoid reading START/END columns
+        let filter = Some(RowFilter {
+            filter: Some(Filter::ColumnQualifierRegexFilter("^$".into())),
+        });
         Ok(
             match self
-                .reversed_scan(tables::epochs::NAME, upper_limit)
+                .reversed_scan(tables::epochs::NAME, upper_limit, filter)
                 .await?
                 .pop()
             {
@@ -748,9 +756,12 @@ impl BigTableClient {
         &mut self,
         table_name: &str,
         upper_limit: Vec<u8>,
+        filter: Option<RowFilter>,
     ) -> Result<Vec<(Bytes, Vec<(Bytes, Bytes)>)>> {
         let start_time = Instant::now();
-        let result = self.reversed_scan_internal(table_name, upper_limit).await;
+        let result = self
+            .reversed_scan_internal(table_name, upper_limit, filter)
+            .await;
         let elapsed_ms = start_time.elapsed().as_millis() as f64;
         let labels = [&self.client_name, table_name];
         match &self.metrics {
@@ -779,6 +790,7 @@ impl BigTableClient {
         &mut self,
         table_name: &str,
         upper_limit: Vec<u8>,
+        filter: Option<RowFilter>,
     ) -> Result<Vec<(Bytes, Vec<(Bytes, Bytes)>)>> {
         let range = RowRange {
             start_key: None,
@@ -792,6 +804,7 @@ impl BigTableClient {
                 row_ranges: vec![range],
             }),
             reversed: true,
+            filter,
             ..ReadRowsRequest::default()
         };
         self.read_rows(request, table_name).await
