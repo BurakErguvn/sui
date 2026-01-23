@@ -265,7 +265,7 @@ impl KeyValueStoreReader for BigTableClient {
         if let Some((_, row)) = response.pop()
             && let Some((_, value)) = row.into_iter().next()
         {
-            let sequence_number = u64::from_be_bytes(value.as_slice().try_into()?);
+            let sequence_number = u64::from_be_bytes(value.as_ref().try_into()?);
             if let Some(chk) = self.get_checkpoints(&[sequence_number]).await?.pop() {
                 return Ok(Some(chk));
             }
@@ -280,7 +280,7 @@ impl KeyValueStoreReader for BigTableClient {
             .pop()
             .and_then(|(_, mut row)| row.pop())
         {
-            Some((_, value_bytes)) => Ok(u64::from_be_bytes(value_bytes.as_slice().try_into()?)),
+            Some((_, value_bytes)) => Ok(u64::from_be_bytes(value_bytes.as_ref().try_into()?)),
             None => Ok(0),
         }
     }
@@ -401,8 +401,11 @@ impl KeyValueStoreReader for BigTableClient {
                 .map(|e| e.data)
                 .unwrap_or_default();
 
-            let transaction_digest = TransactionDigest::try_from(key)
+            let key_array: [u8; 32] = key
+                .as_ref()
+                .try_into()
                 .context("Failed to deserialize transaction digest")?;
+            let transaction_digest = TransactionDigest::from(key_array);
 
             results.push((
                 transaction_digest,
@@ -525,17 +528,56 @@ impl BigTableClient {
         &mut self,
         mut request: ReadRowsRequest,
         table_name: &str,
-    ) -> Result<Vec<(Vec<u8>, Vec<(Vec<u8>, Vec<u8>)>)>> {
+    ) -> Result<Vec<(Bytes, Vec<(Bytes, Bytes)>)>> {
+        // Helper enum for zero-copy cell value accumulation.
+        // Single-chunk cells (most common) avoid copying entirely.
+        #[derive(Default)]
+        enum CellValue {
+            #[default]
+            Empty,
+            Single(Bytes),
+            Multi(Vec<u8>),
+        }
+
+        impl CellValue {
+            fn extend(&mut self, data: Bytes) {
+                *self = match std::mem::take(self) {
+                    CellValue::Empty => CellValue::Single(data),
+                    CellValue::Single(existing) => {
+                        let mut vec = existing.to_vec();
+                        vec.extend_from_slice(&data);
+                        CellValue::Multi(vec)
+                    }
+                    CellValue::Multi(mut vec) => {
+                        vec.extend_from_slice(&data);
+                        CellValue::Multi(vec)
+                    }
+                };
+            }
+
+            fn replace(&mut self, data: Bytes) {
+                *self = CellValue::Single(data);
+            }
+
+            fn into_bytes(self) -> Bytes {
+                match self {
+                    CellValue::Empty => Bytes::new(),
+                    CellValue::Single(b) => b,
+                    CellValue::Multi(v) => Bytes::from(v),
+                }
+            }
+        }
+
         if let Some(ref app_profile_id) = self.app_profile_id {
             request.app_profile_id = app_profile_id.clone();
         }
         let mut result = vec![];
         let mut response = self.client.read_rows(request).await?.into_inner();
 
-        let mut row_key = None;
+        let mut row_key: Option<Bytes> = None;
         let mut row = vec![];
-        let mut cell_value = vec![];
-        let mut cell_name = None;
+        let mut cell_value = CellValue::Empty;
+        let mut cell_name: Option<Bytes> = None;
         let mut timestamp = 0;
 
         while let Some(message) = response.message().await? {
@@ -543,41 +585,41 @@ impl BigTableClient {
             for chunk in message.chunks.into_iter() {
                 // new row check
                 if !chunk.row_key.is_empty() {
-                    row_key = Some(chunk.row_key.to_vec());
+                    row_key = Some(chunk.row_key);
                 }
                 match chunk.qualifier {
                     // new cell started
                     Some(qualifier) => {
-                        if let Some(cell_name) = cell_name {
-                            row.push((cell_name, cell_value));
-                            cell_value = vec![];
+                        if let Some(name) = cell_name.take() {
+                            row.push((name, cell_value.into_bytes()));
+                            cell_value = CellValue::Empty;
                         }
-                        cell_name = Some(qualifier.to_vec());
+                        cell_name = Some(Bytes::from(qualifier));
                         timestamp = chunk.timestamp_micros;
-                        cell_value.extend_from_slice(&chunk.value);
+                        cell_value.extend(chunk.value);
                     }
                     None => {
                         if chunk.timestamp_micros == 0 {
-                            cell_value.extend_from_slice(&chunk.value);
+                            cell_value.extend(chunk.value);
                         } else if chunk.timestamp_micros >= timestamp {
                             // newer version of cell is available
                             timestamp = chunk.timestamp_micros;
-                            cell_value = chunk.value.to_vec();
+                            cell_value.replace(chunk.value);
                         }
                     }
                 }
                 if chunk.row_status.is_some() {
                     if let Some(RowStatus::CommitRow(_)) = chunk.row_status {
-                        if let Some(cell_name) = cell_name {
-                            row.push((cell_name, cell_value));
+                        if let Some(name) = cell_name.take() {
+                            row.push((name, cell_value.into_bytes()));
                         }
-                        if let Some(row_key) = row_key {
-                            result.push((row_key, row));
+                        if let Some(key) = row_key.take() {
+                            result.push((key, row));
                         }
                     }
                     row_key = None;
                     row = vec![];
-                    cell_value = vec![];
+                    cell_value = CellValue::Empty;
                     cell_name = None;
                 }
             }
@@ -590,7 +632,7 @@ impl BigTableClient {
         table_name: &str,
         keys: Vec<Vec<u8>>,
         filter: Option<RowFilter>,
-    ) -> Result<Vec<(Vec<u8>, Vec<(Vec<u8>, Vec<u8>)>)>> {
+    ) -> Result<Vec<(Bytes, Vec<(Bytes, Bytes)>)>> {
         let start_time = Instant::now();
         let num_keys_requested = keys.len();
         let result = self.multi_get_internal(table_name, keys, filter).await;
@@ -643,7 +685,7 @@ impl BigTableClient {
         table_name: &str,
         keys: Vec<Vec<u8>>,
         filter: Option<RowFilter>,
-    ) -> Result<Vec<(Vec<u8>, Vec<(Vec<u8>, Vec<u8>)>)>> {
+    ) -> Result<Vec<(Bytes, Vec<(Bytes, Bytes)>)>> {
         let version_filter = RowFilter {
             filter: Some(Filter::CellsPerColumnLimitFilter(1)),
         };
@@ -677,7 +719,7 @@ impl BigTableClient {
         &mut self,
         table_name: &str,
         upper_limit: Vec<u8>,
-    ) -> Result<Vec<(Vec<u8>, Vec<(Vec<u8>, Vec<u8>)>)>> {
+    ) -> Result<Vec<(Bytes, Vec<(Bytes, Bytes)>)>> {
         let start_time = Instant::now();
         let result = self.reversed_scan_internal(table_name, upper_limit).await;
         let elapsed_ms = start_time.elapsed().as_millis() as f64;
@@ -708,7 +750,7 @@ impl BigTableClient {
         &mut self,
         table_name: &str,
         upper_limit: Vec<u8>,
-    ) -> Result<Vec<(Vec<u8>, Vec<(Vec<u8>, Vec<u8>)>)>> {
+    ) -> Result<Vec<(Bytes, Vec<(Bytes, Bytes)>)>> {
         let range = RowRange {
             start_key: None,
             end_key: Some(EndKey::EndKeyClosed(Bytes::from(upper_limit))),
