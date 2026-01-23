@@ -50,6 +50,10 @@ struct Args {
     #[arg(long)]
     app_profile_id: Option<String>,
 
+    /// Maximum size of checkpoint backlog across all workers
+    #[arg(long, default_value = "5000")]
+    checkpoint_buffer_size: usize,
+
     #[command(flatten)]
     metrics_args: MetricsArgs,
 
@@ -96,7 +100,10 @@ async fn main() -> Result<()> {
         store,
         args.indexer_args,
         args.client_args,
-        IngestionConfig::default(),
+        IngestionConfig {
+            checkpoint_buffer_size: args.checkpoint_buffer_size,
+            ..Default::default()
+        },
         None,
         &registry,
     )
