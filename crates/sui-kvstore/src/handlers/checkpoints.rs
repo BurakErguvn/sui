@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use bytes::Bytes;
 use sui_indexer_alt_framework::pipeline::Processor;
 use sui_types::full_checkpoint_content::Checkpoint;
 
@@ -34,15 +35,15 @@ impl Processor for CheckpointsPipeline {
             cells: vec![
                 Cell {
                     column: cp::SUMMARY,
-                    value: bcs::to_bytes(summary)?,
+                    value: Bytes::from(bcs::to_bytes(summary)?),
                 },
                 Cell {
                     column: cp::SIGNATURES,
-                    value: bcs::to_bytes(signatures)?,
+                    value: Bytes::from(bcs::to_bytes(signatures)?),
                 },
                 Cell {
                     column: cp::CONTENTS,
-                    value: bcs::to_bytes(&checkpoint.contents)?,
+                    value: Bytes::from(bcs::to_bytes(&checkpoint.contents)?),
                 },
             ],
             timestamp_ms: Some(timestamp_ms),
@@ -76,7 +77,7 @@ impl Processor for CheckpointsByDigestPipeline {
             row_key: checkpoint.summary.digest().inner().to_vec(),
             cells: vec![Cell {
                 column: tables::DEFAULT_COLUMN,
-                value: sequence_key,
+                value: Bytes::from(sequence_key),
             }],
             timestamp_ms: Some(timestamp_ms),
         }

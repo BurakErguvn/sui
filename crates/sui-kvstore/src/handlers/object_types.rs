@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use bytes::Bytes;
 use sui_indexer_alt_framework::pipeline::Processor;
 use sui_types::base_types::ObjectType;
 use sui_types::full_checkpoint_content::Checkpoint;
@@ -33,7 +34,7 @@ impl Processor for ObjectTypesPipeline {
                     row_key: obj.id().to_vec(),
                     cells: vec![Cell {
                         column: tables::DEFAULT_COLUMN,
-                        value: bcs::to_bytes(&object_type)?,
+                        value: Bytes::from(bcs::to_bytes(&object_type)?),
                     }],
                     timestamp_ms: Some(timestamp_ms),
                 }

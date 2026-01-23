@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use bytes::Bytes;
 use sui_indexer_alt_framework::pipeline::Processor;
 use sui_types::balance_change::derive_balance_changes_2;
 use sui_types::full_checkpoint_content::Checkpoint;
@@ -38,39 +39,39 @@ impl Processor for TransactionsPipeline {
                 // Deprecated: full transaction for backwards compat (use DATA+SIGNATURES)
                 Cell {
                     column: col::TX,
-                    value: bcs::to_bytes(&transaction)?,
+                    value: Bytes::from(bcs::to_bytes(&transaction)?),
                 },
                 Cell {
                     column: col::EFFECTS,
-                    value: bcs::to_bytes(&tx.effects)?,
+                    value: Bytes::from(bcs::to_bytes(&tx.effects)?),
                 },
                 Cell {
                     column: col::EVENTS,
-                    value: bcs::to_bytes(&tx.events)?,
+                    value: Bytes::from(bcs::to_bytes(&tx.events)?),
                 },
                 Cell {
                     column: col::TIMESTAMP,
-                    value: bcs::to_bytes(&timestamp_ms)?,
+                    value: Bytes::from(bcs::to_bytes(&timestamp_ms)?),
                 },
                 Cell {
                     column: col::CHECKPOINT_NUMBER,
-                    value: bcs::to_bytes(&checkpoint_number)?,
+                    value: Bytes::from(bcs::to_bytes(&checkpoint_number)?),
                 },
                 Cell {
                     column: col::DATA,
-                    value: bcs::to_bytes(&transaction.data().intent_message().value)?,
+                    value: Bytes::from(bcs::to_bytes(&transaction.data().intent_message().value)?),
                 },
                 Cell {
                     column: col::SIGNATURES,
-                    value: bcs::to_bytes(transaction.data().tx_signatures())?,
+                    value: Bytes::from(bcs::to_bytes(transaction.data().tx_signatures())?),
                 },
                 Cell {
                     column: col::BALANCE_CHANGES,
-                    value: bcs::to_bytes(&balance_changes)?,
+                    value: Bytes::from(bcs::to_bytes(&balance_changes)?),
                 },
                 Cell {
                     column: col::UNCHANGED_LOADED,
-                    value: bcs::to_bytes(&tx.unchanged_loaded_runtime_objects)?,
+                    value: Bytes::from(bcs::to_bytes(&tx.unchanged_loaded_runtime_objects)?),
                 },
             ];
 

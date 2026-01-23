@@ -14,6 +14,7 @@ use anyhow::Context as _;
 use anyhow::Result;
 use anyhow::anyhow;
 use async_trait::async_trait;
+use bytes::Bytes;
 use gcp_auth::Token;
 use gcp_auth::TokenProvider;
 use http::HeaderValue;
@@ -60,8 +61,6 @@ use crate::bigtable::proto::bigtable::v2::row_filter::Filter;
 use crate::bigtable::proto::bigtable::v2::row_range::EndKey;
 
 use crate::bigtable::tables;
-
-type Bytes = Vec<u8>;
 
 #[derive(Clone)]
 struct AuthChannel {
@@ -113,7 +112,7 @@ impl BigTableClient {
             row_key: pipeline.as_bytes().to_vec(),
             cells: vec![Cell {
                 column: tables::watermarks::col::WATERMARK,
-                value: bcs::to_bytes(watermark)?,
+                value: Bytes::from(bcs::to_bytes(watermark)?),
             }],
             timestamp_ms: Some(watermark.timestamp_ms_hi_inclusive),
         }
@@ -124,7 +123,12 @@ impl BigTableClient {
     }
 
     /// Write pre-built entries to BigTable.
-    pub async fn write_entries(&mut self, table: &str, entries: Vec<Entry>) -> Result<()> {
+    pub async fn write_entries(
+        &mut self,
+        table: &str,
+        entries: impl IntoIterator<Item = Entry>,
+    ) -> Result<()> {
+        let entries: Vec<Entry> = entries.into_iter().collect();
         if entries.is_empty() {
             return Ok(());
         }
@@ -536,10 +540,10 @@ impl BigTableClient {
 
         while let Some(message) = response.message().await? {
             self.report_bt_stats(&message.request_stats, table_name);
-            for mut chunk in message.chunks.into_iter() {
+            for chunk in message.chunks.into_iter() {
                 // new row check
                 if !chunk.row_key.is_empty() {
-                    row_key = Some(chunk.row_key);
+                    row_key = Some(chunk.row_key.to_vec());
                 }
                 match chunk.qualifier {
                     // new cell started
@@ -548,17 +552,17 @@ impl BigTableClient {
                             row.push((cell_name, cell_value));
                             cell_value = vec![];
                         }
-                        cell_name = Some(qualifier);
+                        cell_name = Some(qualifier.to_vec());
                         timestamp = chunk.timestamp_micros;
-                        cell_value.append(&mut chunk.value);
+                        cell_value.extend_from_slice(&chunk.value);
                     }
                     None => {
                         if chunk.timestamp_micros == 0 {
-                            cell_value.append(&mut chunk.value);
+                            cell_value.extend_from_slice(&chunk.value);
                         } else if chunk.timestamp_micros >= timestamp {
                             // newer version of cell is available
                             timestamp = chunk.timestamp_micros;
-                            cell_value = chunk.value;
+                            cell_value = chunk.value.to_vec();
                         }
                     }
                 }
@@ -586,7 +590,7 @@ impl BigTableClient {
         table_name: &str,
         keys: Vec<Vec<u8>>,
         filter: Option<RowFilter>,
-    ) -> Result<Vec<(Vec<u8>, Vec<(Bytes, Bytes)>)>> {
+    ) -> Result<Vec<(Vec<u8>, Vec<(Vec<u8>, Vec<u8>)>)>> {
         let start_time = Instant::now();
         let num_keys_requested = keys.len();
         let result = self.multi_get_internal(table_name, keys, filter).await;
@@ -639,7 +643,7 @@ impl BigTableClient {
         table_name: &str,
         keys: Vec<Vec<u8>>,
         filter: Option<RowFilter>,
-    ) -> Result<Vec<(Vec<u8>, Vec<(Bytes, Bytes)>)>> {
+    ) -> Result<Vec<(Vec<u8>, Vec<(Vec<u8>, Vec<u8>)>)>> {
         let version_filter = RowFilter {
             filter: Some(Filter::CellsPerColumnLimitFilter(1)),
         };
@@ -655,7 +659,7 @@ impl BigTableClient {
             table_name: format!("{}{}", self.table_prefix, table_name),
             rows_limit: keys.len() as i64,
             rows: Some(RowSet {
-                row_keys: keys,
+                row_keys: keys.into_iter().map(Bytes::from).collect(),
                 row_ranges: vec![],
             }),
             filter,
@@ -672,8 +676,8 @@ impl BigTableClient {
     async fn reversed_scan(
         &mut self,
         table_name: &str,
-        upper_limit: Bytes,
-    ) -> Result<Vec<(Bytes, Vec<(Bytes, Bytes)>)>> {
+        upper_limit: Vec<u8>,
+    ) -> Result<Vec<(Vec<u8>, Vec<(Vec<u8>, Vec<u8>)>)>> {
         let start_time = Instant::now();
         let result = self.reversed_scan_internal(table_name, upper_limit).await;
         let elapsed_ms = start_time.elapsed().as_millis() as f64;
@@ -703,11 +707,11 @@ impl BigTableClient {
     async fn reversed_scan_internal(
         &mut self,
         table_name: &str,
-        upper_limit: Bytes,
-    ) -> Result<Vec<(Bytes, Vec<(Bytes, Bytes)>)>> {
+        upper_limit: Vec<u8>,
+    ) -> Result<Vec<(Vec<u8>, Vec<(Vec<u8>, Vec<u8>)>)>> {
         let range = RowRange {
             start_key: None,
-            end_key: Some(EndKey::EndKeyClosed(upper_limit)),
+            end_key: Some(EndKey::EndKeyClosed(Bytes::from(upper_limit))),
         };
         let request = ReadRowsRequest {
             table_name: format!("{}{}", self.table_prefix, table_name),

@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use anyhow::Context as _;
+use bytes::Bytes;
 use sui_indexer_alt_framework::pipeline::Processor;
 use sui_indexer_alt_framework::pipeline::concurrent::BatchStatus;
 use sui_indexer_alt_framework::pipeline::concurrent::Handler;
@@ -68,7 +69,7 @@ fn epoch_info_to_row(epoch: &EpochInfo) -> anyhow::Result<BigTableRow> {
         row_key: epoch.epoch.to_be_bytes().to_vec(),
         cells: vec![Cell {
             column: tables::DEFAULT_COLUMN,
-            value: bcs::to_bytes(epoch)?,
+            value: Bytes::from(bcs::to_bytes(epoch)?),
         }],
         timestamp_ms: epoch.end_timestamp_ms.or(epoch.start_timestamp_ms),
     })

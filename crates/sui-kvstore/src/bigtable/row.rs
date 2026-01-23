@@ -3,6 +3,8 @@
 
 //! Types for pre-serialized BigTable rows.
 
+use bytes::Bytes;
+
 use crate::bigtable::proto::bigtable::v2::mutate_rows_request::Entry;
 use crate::bigtable::proto::bigtable::v2::mutation::SetCell;
 use crate::bigtable::proto::bigtable::v2::{Mutation, mutation};
@@ -11,7 +13,7 @@ use crate::bigtable::tables;
 /// A single cell within a BigTable row.
 pub struct Cell {
     pub column: &'static str,
-    pub value: Vec<u8>,
+    pub value: Bytes,
 }
 
 /// A complete row ready to be written to BigTable.
@@ -40,7 +42,7 @@ impl BigTableRow {
             .map(|cell| Mutation {
                 mutation: Some(mutation::Mutation::SetCell(SetCell {
                     family_name: tables::FAMILY.to_string(),
-                    column_qualifier: cell.column.to_owned().into_bytes(),
+                    column_qualifier: Bytes::from(cell.column),
                     timestamp_micros,
                     value: cell.value,
                 })),
@@ -49,7 +51,7 @@ impl BigTableRow {
 
         BigTableEntry {
             entry: Entry {
-                row_key: self.row_key,
+                row_key: Bytes::from(self.row_key),
                 mutations,
                 idempotency: None,
             },

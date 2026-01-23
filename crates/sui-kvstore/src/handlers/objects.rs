@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use bytes::Bytes;
 use sui_indexer_alt_framework::pipeline::Processor;
 use sui_types::full_checkpoint_content::Checkpoint;
 use sui_types::storage::ObjectKey;
@@ -34,7 +35,7 @@ impl Processor for ObjectsPipeline {
                     row_key: BigTableClient::raw_object_key(&object_key)?,
                     cells: vec![Cell {
                         column: tables::DEFAULT_COLUMN,
-                        value: bcs::to_bytes(object)?,
+                        value: Bytes::from(bcs::to_bytes(object)?),
                     }],
                     timestamp_ms: Some(timestamp_ms),
                 }

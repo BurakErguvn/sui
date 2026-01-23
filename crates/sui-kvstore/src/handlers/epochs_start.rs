@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use bytes::Bytes;
 use sui_indexer_alt_framework::pipeline::Processor;
 use sui_types::full_checkpoint_content::Checkpoint;
 
@@ -32,7 +33,7 @@ impl Processor for EpochStartPipeline {
             row_key: epoch_start.epoch.to_be_bytes().to_vec(),
             cells: vec![Cell {
                 column: tables::epochs::col::START,
-                value: bcs::to_bytes(&epoch_start)?,
+                value: Bytes::from(bcs::to_bytes(&epoch_start)?),
             }],
             timestamp_ms: epoch_start.start_timestamp_ms,
         }

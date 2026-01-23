@@ -126,8 +126,9 @@ where
             return Ok(0);
         }
         let count = batch.entries.len();
-        let entries = batch.entries.values().map(|e| e.entry.clone()).collect();
-        conn.client().write_entries(P::TABLE, entries).await?;
+        conn.client()
+            .write_entries(P::TABLE, batch.entries.values().map(|e| e.entry.clone()))
+            .await?;
         Ok(count)
     }
 }
