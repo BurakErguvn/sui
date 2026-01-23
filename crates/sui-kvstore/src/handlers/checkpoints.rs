@@ -6,6 +6,7 @@ use std::sync::Arc;
 use sui_indexer_alt_framework::pipeline::Processor;
 use sui_types::full_checkpoint_content::Checkpoint;
 
+use crate::BigTableEntry;
 use crate::BigTableRow;
 use crate::Cell;
 use crate::handlers::BigTableProcessor;
@@ -18,7 +19,7 @@ pub struct CheckpointsPipeline;
 #[async_trait::async_trait]
 impl Processor for CheckpointsPipeline {
     const NAME: &'static str = "kvstore_checkpoints";
-    type Value = BigTableRow;
+    type Value = BigTableEntry;
 
     async fn process(&self, checkpoint: &Arc<Checkpoint>) -> anyhow::Result<Vec<Self::Value>> {
         let summary = checkpoint.summary.data();
@@ -28,7 +29,7 @@ impl Processor for CheckpointsPipeline {
 
         use tables::checkpoints::col as cp;
 
-        let row = BigTableRow {
+        let entry = BigTableRow {
             row_key: sequence_key,
             cells: vec![
                 Cell {
@@ -45,9 +46,10 @@ impl Processor for CheckpointsPipeline {
                 },
             ],
             timestamp_ms: Some(timestamp_ms),
-        };
+        }
+        .into_entry();
 
-        Ok(vec![row])
+        Ok(vec![entry])
     }
 }
 
@@ -63,23 +65,24 @@ pub struct CheckpointsByDigestPipeline;
 #[async_trait::async_trait]
 impl Processor for CheckpointsByDigestPipeline {
     const NAME: &'static str = "kvstore_checkpoints_by_digest";
-    type Value = BigTableRow;
+    type Value = BigTableEntry;
 
     async fn process(&self, checkpoint: &Arc<Checkpoint>) -> anyhow::Result<Vec<Self::Value>> {
         let summary = checkpoint.summary.data();
         let timestamp_ms = summary.timestamp_ms;
         let sequence_key = summary.sequence_number.to_be_bytes().to_vec();
 
-        let row = BigTableRow {
+        let entry = BigTableRow {
             row_key: checkpoint.summary.digest().inner().to_vec(),
             cells: vec![Cell {
                 column: tables::DEFAULT_COLUMN,
                 value: sequence_key,
             }],
             timestamp_ms: Some(timestamp_ms),
-        };
+        }
+        .into_entry();
 
-        Ok(vec![row])
+        Ok(vec![entry])
     }
 }
 

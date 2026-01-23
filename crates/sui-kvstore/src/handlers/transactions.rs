@@ -8,6 +8,7 @@ use sui_types::balance_change::derive_balance_changes_2;
 use sui_types::full_checkpoint_content::Checkpoint;
 use sui_types::transaction::Transaction;
 
+use crate::BigTableEntry;
 use crate::BigTableRow;
 use crate::Cell;
 use crate::handlers::BigTableProcessor;
@@ -20,12 +21,12 @@ pub struct TransactionsPipeline;
 #[async_trait::async_trait]
 impl Processor for TransactionsPipeline {
     const NAME: &'static str = "kvstore_transactions";
-    type Value = BigTableRow;
+    type Value = BigTableEntry;
 
     async fn process(&self, checkpoint: &Arc<Checkpoint>) -> anyhow::Result<Vec<Self::Value>> {
         let timestamp_ms = checkpoint.summary.timestamp_ms;
         let checkpoint_number = checkpoint.summary.sequence_number;
-        let mut rows = Vec::with_capacity(checkpoint.transactions.len());
+        let mut entries = Vec::with_capacity(checkpoint.transactions.len());
 
         for tx in &checkpoint.transactions {
             let balance_changes = derive_balance_changes_2(&tx.effects, &checkpoint.object_set);
@@ -73,14 +74,17 @@ impl Processor for TransactionsPipeline {
                 },
             ];
 
-            rows.push(BigTableRow {
-                row_key: transaction.digest().inner().to_vec(),
-                cells,
-                timestamp_ms: Some(timestamp_ms),
-            });
+            entries.push(
+                BigTableRow {
+                    row_key: transaction.digest().inner().to_vec(),
+                    cells,
+                    timestamp_ms: Some(timestamp_ms),
+                }
+                .into_entry(),
+            );
         }
 
-        Ok(rows)
+        Ok(entries)
     }
 }
 

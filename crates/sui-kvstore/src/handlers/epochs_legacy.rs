@@ -101,7 +101,7 @@ impl Handler for EpochLegacyPipeline {
             return Ok(0);
         };
 
-        let mut rows = Vec::with_capacity(2);
+        let mut entries = Vec::with_capacity(2);
 
         // Update previous epoch with end info if needed (read-modify-write)
         if let Some(prev_update) = &epoch_batch.prev_epoch_update {
@@ -117,14 +117,18 @@ impl Handler for EpochLegacyPipeline {
                 })?;
             prev.end_checkpoint = prev_update.end_checkpoint;
             prev.end_timestamp_ms = prev_update.end_timestamp_ms;
-            rows.push(epoch_info_to_row(&prev)?);
+            entries.push(epoch_info_to_row(&prev)?.into_entry().entry);
         }
 
         // Write the new epoch info
-        rows.push(epoch_info_to_row(&epoch_batch.epoch_info)?);
+        entries.push(
+            epoch_info_to_row(&epoch_batch.epoch_info)?
+                .into_entry()
+                .entry,
+        );
 
         conn.client()
-            .write_rows(tables::epochs::NAME, &rows)
+            .write_entries(tables::epochs::NAME, entries)
             .await?;
         Ok(1)
     }

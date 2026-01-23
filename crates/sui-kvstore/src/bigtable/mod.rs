@@ -3,7 +3,7 @@
 
 pub(crate) mod client;
 mod metrics;
-mod proto;
+pub(crate) mod proto;
 pub mod row;
 pub(crate) mod store;
 pub mod tables;

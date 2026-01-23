@@ -27,7 +27,6 @@ use sui_types::digests::CheckpointDigest;
 use sui_types::effects::TransactionEvents;
 use sui_types::messages_checkpoint::CheckpointSequenceNumber;
 use sui_types::messages_checkpoint::CheckpointSummary;
-use sui_types::messages_consensus::TimestampMs;
 use sui_types::object::Object;
 use sui_types::storage::EpochInfo;
 use sui_types::storage::ObjectKey;
@@ -47,7 +46,6 @@ use crate::TransactionEventsData;
 use crate::bigtable::metrics::KvMetrics;
 use crate::bigtable::proto::bigtable::v2::MutateRowsRequest;
 use crate::bigtable::proto::bigtable::v2::MutateRowsResponse;
-use crate::bigtable::proto::bigtable::v2::Mutation;
 use crate::bigtable::proto::bigtable::v2::ReadRowsRequest;
 use crate::bigtable::proto::bigtable::v2::RequestStats;
 use crate::bigtable::proto::bigtable::v2::RowFilter;
@@ -55,15 +53,12 @@ use crate::bigtable::proto::bigtable::v2::RowRange;
 use crate::bigtable::proto::bigtable::v2::RowSet;
 use crate::bigtable::proto::bigtable::v2::bigtable_client::BigtableClient as BigtableInternalClient;
 use crate::bigtable::proto::bigtable::v2::mutate_rows_request::Entry;
-use crate::bigtable::proto::bigtable::v2::mutation;
-use crate::bigtable::proto::bigtable::v2::mutation::SetCell;
 use crate::bigtable::proto::bigtable::v2::read_rows_response::cell_chunk::RowStatus;
 use crate::bigtable::proto::bigtable::v2::request_stats::StatsView;
 use crate::bigtable::proto::bigtable::v2::row_filter::Chain;
 use crate::bigtable::proto::bigtable::v2::row_filter::Filter;
 use crate::bigtable::proto::bigtable::v2::row_range::EndKey;
 
-use crate::bigtable::row::BigTableRow;
 use crate::bigtable::tables;
 
 type Bytes = Vec<u8>;
@@ -112,32 +107,51 @@ impl BigTableClient {
         pipeline: &str,
         watermark: &PipelineWatermark,
     ) -> Result<()> {
-        let key = pipeline.as_bytes().to_vec();
-        self.multi_set(
-            tables::watermarks::NAME,
-            [(
-                key,
-                vec![(
-                    tables::watermarks::col::WATERMARK,
-                    bcs::to_bytes(watermark)?,
-                )],
-                Some(watermark.timestamp_ms_hi_inclusive),
-            )],
-        )
-        .await
+        use crate::bigtable::row::{BigTableRow, Cell};
+
+        let entry = BigTableRow {
+            row_key: pipeline.as_bytes().to_vec(),
+            cells: vec![Cell {
+                column: tables::watermarks::col::WATERMARK,
+                value: bcs::to_bytes(watermark)?,
+            }],
+            timestamp_ms: Some(watermark.timestamp_ms_hi_inclusive),
+        }
+        .into_entry();
+
+        self.write_entries(tables::watermarks::NAME, vec![entry.entry])
+            .await
     }
 
-    /// Write pre-serialized rows to BigTable.
-    pub async fn write_rows(&mut self, table: &str, rows: &[BigTableRow]) -> Result<()> {
-        let items = rows.iter().map(|row| {
-            let cells: Vec<(&str, Vec<u8>)> = row
-                .cells
-                .iter()
-                .map(|cell| (cell.column, cell.value.clone()))
-                .collect();
-            (row.row_key.clone(), cells, row.timestamp_ms)
-        });
-        self.multi_set(table, items).await
+    /// Write pre-built entries to BigTable.
+    pub async fn write_entries(&mut self, table: &str, entries: Vec<Entry>) -> Result<()> {
+        if entries.is_empty() {
+            return Ok(());
+        }
+
+        let mut request = MutateRowsRequest {
+            table_name: format!("{}{}", self.table_prefix, table),
+            entries,
+            ..MutateRowsRequest::default()
+        };
+        if let Some(ref app_profile_id) = self.app_profile_id {
+            request.app_profile_id = app_profile_id.clone();
+        }
+        let mut response = self.mutate_rows(request).await?;
+        while let Some(part) = response.message().await? {
+            for entry in part.entries {
+                if let Some(status) = entry.status
+                    && status.code != 0
+                {
+                    return Err(anyhow!(
+                        "bigtable write failed {} {}",
+                        status.code,
+                        status.message
+                    ));
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Generate a raw object key from ObjectKey.
@@ -565,63 +579,6 @@ impl BigTableClient {
             }
         }
         Ok(result)
-    }
-
-    async fn multi_set(
-        &mut self,
-        table_name: &str,
-        values: impl IntoIterator<Item = (Bytes, Vec<(&str, Bytes)>, Option<TimestampMs>)>
-        + std::marker::Send,
-    ) -> Result<()> {
-        let mut entries = vec![];
-        for (row_key, cells, timestamp_ms) in values {
-            let timestamp_micros = timestamp_ms
-                .map(|tst| {
-                    tst.checked_mul(1000)
-                        .expect("timestamp multiplication overflow") as i64
-                })
-                // default to -1 for current Bigtable server time
-                .unwrap_or(-1);
-            let mutations = cells
-                .into_iter()
-                .map(|(column_name, value)| Mutation {
-                    mutation: Some(mutation::Mutation::SetCell(SetCell {
-                        family_name: tables::FAMILY.to_string(),
-                        column_qualifier: column_name.to_owned().into_bytes(),
-                        timestamp_micros,
-                        value,
-                    })),
-                })
-                .collect();
-            entries.push(Entry {
-                row_key,
-                mutations,
-                idempotency: None,
-            });
-        }
-        let mut request = MutateRowsRequest {
-            table_name: format!("{}{}", self.table_prefix, table_name),
-            entries,
-            ..MutateRowsRequest::default()
-        };
-        if let Some(ref app_profile_id) = self.app_profile_id {
-            request.app_profile_id = app_profile_id.clone();
-        }
-        let mut response = self.mutate_rows(request).await?;
-        while let Some(part) = response.message().await? {
-            for entry in part.entries {
-                if let Some(status) = entry.status
-                    && status.code != 0
-                {
-                    return Err(anyhow!(
-                        "bigtable write failed {} {}",
-                        status.code,
-                        status.message
-                    ));
-                }
-            }
-        }
-        Ok(())
     }
 
     pub async fn multi_get(
