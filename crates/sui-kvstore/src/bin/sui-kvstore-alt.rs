@@ -69,7 +69,6 @@ async fn main() -> Result<()> {
     info!("Starting sui-kvstore-alt indexer");
     info!(instance_id = %args.instance_id);
 
-    // Create BigTable client
     let client = BigTableClient::new_remote(
         args.instance_id,
         false, // write mode
@@ -80,15 +79,12 @@ async fn main() -> Result<()> {
     )
     .await?;
 
-    // Create store
     let store = BigTableStore::new(client);
 
-    // Set up metrics
     let registry = prometheus::Registry::new_custom(Some("kvstore_alt".into()), None)?;
     let metrics_service =
         sui_indexer_alt_metrics::MetricsService::new(args.metrics_args, registry.clone());
 
-    // Create indexer
     let mut indexer = Indexer::new(
         store,
         args.indexer_args,
@@ -99,7 +95,6 @@ async fn main() -> Result<()> {
     )
     .await?;
 
-    // Configure pipeline settings
     let config = ConcurrentConfig {
         committer: CommitterConfig {
             write_concurrency: args.write_concurrency,
@@ -109,13 +104,6 @@ async fn main() -> Result<()> {
         ..Default::default()
     };
 
-    // Register per-table pipelines (wrapped in BigTableHandler for common batch/commit logic)
-    indexer
-        .concurrent_pipeline(BigTableHandler::new(ObjectsPipeline), config.clone())
-        .await?;
-    indexer
-        .concurrent_pipeline(BigTableHandler::new(TransactionsPipeline), config.clone())
-        .await?;
     indexer
         .concurrent_pipeline(BigTableHandler::new(CheckpointsPipeline), config.clone())
         .await?;
@@ -126,6 +114,12 @@ async fn main() -> Result<()> {
         )
         .await?;
     indexer
+        .concurrent_pipeline(BigTableHandler::new(TransactionsPipeline), config.clone())
+        .await?;
+    indexer
+        .concurrent_pipeline(BigTableHandler::new(ObjectsPipeline), config.clone())
+        .await?;
+    indexer
         .concurrent_pipeline(BigTableHandler::new(ObjectTypesPipeline), config.clone())
         .await?;
     indexer
@@ -134,6 +128,7 @@ async fn main() -> Result<()> {
     indexer
         .concurrent_pipeline(BigTableHandler::new(EpochEndPipeline), config.clone())
         .await?;
+
     // DEPRECATED. Delete after migrating readers to new columns.
     // EpochLegacyPipeline has its own Handler impl due to read-modify-write pattern.
     indexer
@@ -142,7 +137,6 @@ async fn main() -> Result<()> {
 
     info!("Indexer created with {} pipelines", 8);
 
-    // Run the indexer
     let metrics_handle = metrics_service.run().await?;
     let service = indexer.run().await?;
     service.attach(metrics_handle).main().await?;
