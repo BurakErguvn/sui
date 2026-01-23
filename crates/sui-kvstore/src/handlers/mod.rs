@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 mod checkpoints;
+mod checkpoints_by_digest;
 mod epochs_end;
 mod epochs_legacy;
 mod epochs_start;
@@ -10,8 +11,8 @@ mod object_types;
 mod objects;
 mod transactions;
 
-pub use checkpoints::CheckpointsByDigestPipeline;
 pub use checkpoints::CheckpointsPipeline;
+pub use checkpoints_by_digest::CheckpointsByDigestPipeline;
 pub use epochs_end::EpochEndPipeline;
 pub use epochs_legacy::{EpochLegacyBatch, EpochLegacyPipeline, PrevEpochUpdate};
 pub use epochs_start::EpochStartPipeline;

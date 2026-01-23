@@ -25,9 +25,6 @@ use sui_types::storage::ObjectKey;
 use sui_types::transaction::Transaction;
 
 pub use crate::bigtable::client::BigTableClient;
-pub use crate::bigtable::row::BigTableEntry;
-pub use crate::bigtable::row::BigTableRow;
-pub use crate::bigtable::row::Cell;
 pub use crate::bigtable::store::BigTableConnection;
 pub use crate::bigtable::store::BigTableStore;
 pub use crate::bigtable::tables;

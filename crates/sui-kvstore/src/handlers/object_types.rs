@@ -8,9 +8,8 @@ use sui_indexer_alt_framework::pipeline::Processor;
 use sui_types::base_types::ObjectType;
 use sui_types::full_checkpoint_content::Checkpoint;
 
-use crate::BigTableEntry;
-use crate::BigTableRow;
-use crate::Cell;
+use crate::bigtable::make_entry;
+use crate::bigtable::proto::bigtable::v2::mutate_rows_request::Entry;
 use crate::handlers::BigTableProcessor;
 use crate::tables;
 
@@ -21,7 +20,7 @@ pub struct ObjectTypesPipeline;
 #[async_trait::async_trait]
 impl Processor for ObjectTypesPipeline {
     const NAME: &'static str = "kvstore_object_types";
-    type Value = BigTableEntry;
+    type Value = Entry;
 
     async fn process(&self, checkpoint: &Arc<Checkpoint>) -> anyhow::Result<Vec<Self::Value>> {
         let timestamp_ms = checkpoint.summary.timestamp_ms;
@@ -29,17 +28,15 @@ impl Processor for ObjectTypesPipeline {
 
         for obj in checkpoint.object_set.iter() {
             let object_type = ObjectType::from(obj);
-            entries.push(
-                BigTableRow {
-                    row_key: obj.id().to_vec(),
-                    cells: vec![Cell {
-                        column: tables::DEFAULT_COLUMN,
-                        value: Bytes::from(bcs::to_bytes(&object_type)?),
-                    }],
-                    timestamp_ms: Some(timestamp_ms),
-                }
-                .into_entry(),
+            let entry = make_entry(
+                obj.id().to_vec(),
+                [(
+                    tables::DEFAULT_COLUMN,
+                    Bytes::from(bcs::to_bytes(&object_type)?),
+                )],
+                Some(timestamp_ms),
             );
+            entries.push(entry);
         }
 
         Ok(entries)

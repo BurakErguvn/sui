@@ -9,9 +9,8 @@ use sui_types::balance_change::derive_balance_changes_2;
 use sui_types::full_checkpoint_content::Checkpoint;
 use sui_types::transaction::Transaction;
 
-use crate::BigTableEntry;
-use crate::BigTableRow;
-use crate::Cell;
+use crate::bigtable::make_entry;
+use crate::bigtable::proto::bigtable::v2::mutate_rows_request::Entry;
 use crate::handlers::BigTableProcessor;
 use crate::tables;
 
@@ -22,7 +21,7 @@ pub struct TransactionsPipeline;
 #[async_trait::async_trait]
 impl Processor for TransactionsPipeline {
     const NAME: &'static str = "kvstore_transactions";
-    type Value = BigTableEntry;
+    type Value = Entry;
 
     async fn process(&self, checkpoint: &Arc<Checkpoint>) -> anyhow::Result<Vec<Self::Value>> {
         let timestamp_ms = checkpoint.summary.timestamp_ms;
@@ -35,54 +34,40 @@ impl Processor for TransactionsPipeline {
                 Transaction::from_generic_sig_data(tx.transaction.clone(), tx.signatures.clone());
 
             use tables::transactions::col;
-            let cells = vec![
-                // Deprecated: full transaction for backwards compat (use DATA+SIGNATURES)
-                Cell {
-                    column: col::TX,
-                    value: Bytes::from(bcs::to_bytes(&transaction)?),
-                },
-                Cell {
-                    column: col::EFFECTS,
-                    value: Bytes::from(bcs::to_bytes(&tx.effects)?),
-                },
-                Cell {
-                    column: col::EVENTS,
-                    value: Bytes::from(bcs::to_bytes(&tx.events)?),
-                },
-                Cell {
-                    column: col::TIMESTAMP,
-                    value: Bytes::from(bcs::to_bytes(&timestamp_ms)?),
-                },
-                Cell {
-                    column: col::CHECKPOINT_NUMBER,
-                    value: Bytes::from(bcs::to_bytes(&checkpoint_number)?),
-                },
-                Cell {
-                    column: col::DATA,
-                    value: Bytes::from(bcs::to_bytes(&transaction.data().intent_message().value)?),
-                },
-                Cell {
-                    column: col::SIGNATURES,
-                    value: Bytes::from(bcs::to_bytes(transaction.data().tx_signatures())?),
-                },
-                Cell {
-                    column: col::BALANCE_CHANGES,
-                    value: Bytes::from(bcs::to_bytes(&balance_changes)?),
-                },
-                Cell {
-                    column: col::UNCHANGED_LOADED,
-                    value: Bytes::from(bcs::to_bytes(&tx.unchanged_loaded_runtime_objects)?),
-                },
-            ];
 
-            entries.push(
-                BigTableRow {
-                    row_key: transaction.digest().inner().to_vec(),
-                    cells,
-                    timestamp_ms: Some(timestamp_ms),
-                }
-                .into_entry(),
+            let entry = make_entry(
+                transaction.digest().inner().to_vec(),
+                [
+                    // Deprecated: full transaction for backwards compat (use DATA+SIGNATURES)
+                    (col::TX, Bytes::from(bcs::to_bytes(&transaction)?)),
+                    (col::EFFECTS, Bytes::from(bcs::to_bytes(&tx.effects)?)),
+                    (col::EVENTS, Bytes::from(bcs::to_bytes(&tx.events)?)),
+                    (col::TIMESTAMP, Bytes::from(bcs::to_bytes(&timestamp_ms)?)),
+                    (
+                        col::CHECKPOINT_NUMBER,
+                        Bytes::from(bcs::to_bytes(&checkpoint_number)?),
+                    ),
+                    (
+                        col::DATA,
+                        Bytes::from(bcs::to_bytes(&transaction.data().intent_message().value)?),
+                    ),
+                    (
+                        col::SIGNATURES,
+                        Bytes::from(bcs::to_bytes(transaction.data().tx_signatures())?),
+                    ),
+                    (
+                        col::BALANCE_CHANGES,
+                        Bytes::from(bcs::to_bytes(&balance_changes)?),
+                    ),
+                    (
+                        col::UNCHANGED_LOADED,
+                        Bytes::from(bcs::to_bytes(&tx.unchanged_loaded_runtime_objects)?),
+                    ),
+                ],
+                Some(timestamp_ms),
             );
+
+            entries.push(entry);
         }
 
         Ok(entries)

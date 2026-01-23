@@ -13,9 +13,9 @@ use sui_types::full_checkpoint_content::Checkpoint;
 use sui_types::full_checkpoint_content::CheckpointData;
 use sui_types::storage::EpochInfo;
 
-use crate::BigTableRow;
-use crate::Cell;
 use crate::KeyValueStoreReader as _;
+use crate::bigtable::make_entry;
+use crate::bigtable::proto::bigtable::v2::mutate_rows_request::Entry;
 use crate::bigtable::store::BigTableStore;
 use crate::tables;
 
@@ -64,21 +64,20 @@ impl Processor for EpochLegacyPipeline {
     }
 }
 
-fn epoch_info_to_row(epoch: &EpochInfo) -> anyhow::Result<BigTableRow> {
-    Ok(BigTableRow {
-        row_key: epoch.epoch.to_be_bytes().to_vec(),
-        cells: vec![Cell {
-            column: tables::DEFAULT_COLUMN,
-            value: Bytes::from(bcs::to_bytes(epoch)?),
-        }],
-        timestamp_ms: epoch.end_timestamp_ms.or(epoch.start_timestamp_ms),
-    })
+fn epoch_info_to_entry(epoch: &EpochInfo) -> anyhow::Result<Entry> {
+    Ok(make_entry(
+        epoch.epoch.to_be_bytes().to_vec(),
+        [(tables::DEFAULT_COLUMN, Bytes::from(bcs::to_bytes(epoch)?))],
+        epoch.end_timestamp_ms.or(epoch.start_timestamp_ms),
+    ))
 }
 
 #[async_trait::async_trait]
 impl Handler for EpochLegacyPipeline {
     type Store = BigTableStore;
     type Batch = Option<EpochLegacyBatch>;
+
+    const MIN_EAGER_ROWS: usize = 1;
 
     fn batch(
         &self,
@@ -118,15 +117,11 @@ impl Handler for EpochLegacyPipeline {
                 })?;
             prev.end_checkpoint = prev_update.end_checkpoint;
             prev.end_timestamp_ms = prev_update.end_timestamp_ms;
-            entries.push(epoch_info_to_row(&prev)?.into_entry().entry);
+            entries.push(epoch_info_to_entry(&prev)?);
         }
 
         // Write the new epoch info
-        entries.push(
-            epoch_info_to_row(&epoch_batch.epoch_info)?
-                .into_entry()
-                .entry,
-        );
+        entries.push(epoch_info_to_entry(&epoch_batch.epoch_info)?);
 
         conn.client()
             .write_entries(tables::epochs::NAME, entries)

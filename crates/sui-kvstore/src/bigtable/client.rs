@@ -31,7 +31,6 @@ use sui_types::messages_checkpoint::CheckpointSummary;
 use sui_types::object::Object;
 use sui_types::storage::EpochInfo;
 use sui_types::storage::ObjectKey;
-use tonic::Streaming;
 use tonic::body::Body;
 use tonic::codegen::Service;
 use tonic::transport::Certificate;
@@ -44,9 +43,9 @@ use crate::KeyValueStoreReader;
 use crate::PipelineWatermark;
 use crate::TransactionData;
 use crate::TransactionEventsData;
+use crate::bigtable::make_entry;
 use crate::bigtable::metrics::KvMetrics;
 use crate::bigtable::proto::bigtable::v2::MutateRowsRequest;
-use crate::bigtable::proto::bigtable::v2::MutateRowsResponse;
 use crate::bigtable::proto::bigtable::v2::ReadRowsRequest;
 use crate::bigtable::proto::bigtable::v2::RequestStats;
 use crate::bigtable::proto::bigtable::v2::RowFilter;
@@ -106,20 +105,16 @@ impl BigTableClient {
         pipeline: &str,
         watermark: &PipelineWatermark,
     ) -> Result<()> {
-        use crate::bigtable::row::{BigTableRow, Cell};
+        let entry = make_entry(
+            pipeline.as_bytes().to_vec(),
+            [(
+                tables::watermarks::col::WATERMARK,
+                Bytes::from(bcs::to_bytes(watermark)?),
+            )],
+            Some(watermark.timestamp_ms_hi_inclusive),
+        );
 
-        let entry = BigTableRow {
-            row_key: pipeline.as_bytes().to_vec(),
-            cells: vec![Cell {
-                column: tables::watermarks::col::WATERMARK,
-                value: Bytes::from(bcs::to_bytes(watermark)?),
-            }],
-            timestamp_ms: Some(watermark.timestamp_ms_hi_inclusive),
-        }
-        .into_entry();
-
-        self.write_entries(tables::watermarks::NAME, vec![entry.entry])
-            .await
+        self.write_entries(tables::watermarks::NAME, [entry]).await
     }
 
     /// Write pre-built entries to BigTable.
@@ -141,7 +136,7 @@ impl BigTableClient {
         if let Some(ref app_profile_id) = self.app_profile_id {
             request.app_profile_id = app_profile_id.clone();
         }
-        let mut response = self.mutate_rows(request).await?;
+        let mut response = self.client.mutate_rows(request).await?.into_inner();
         while let Some(part) = response.message().await? {
             for entry in part.entries {
                 if let Some(status) = entry.status
@@ -480,13 +475,6 @@ impl BigTableClient {
             metrics: registry.map(KvMetrics::new),
             app_profile_id,
         })
-    }
-
-    pub async fn mutate_rows(
-        &mut self,
-        request: MutateRowsRequest,
-    ) -> Result<Streaming<MutateRowsResponse>> {
-        Ok(self.client.mutate_rows(request).await?.into_inner())
     }
 
     fn report_bt_stats(&self, request_stats: &Option<RequestStats>, table_name: &str) {

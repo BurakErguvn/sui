@@ -7,10 +7,9 @@ use bytes::Bytes;
 use sui_indexer_alt_framework::pipeline::Processor;
 use sui_types::full_checkpoint_content::Checkpoint;
 
-use crate::BigTableEntry;
-use crate::BigTableRow;
-use crate::Cell;
 use crate::EpochStartData;
+use crate::bigtable::make_entry;
+use crate::bigtable::proto::bigtable::v2::mutate_rows_request::Entry;
 use crate::handlers::BigTableProcessor;
 use crate::tables;
 
@@ -21,7 +20,7 @@ pub struct EpochStartPipeline;
 #[async_trait::async_trait]
 impl Processor for EpochStartPipeline {
     const NAME: &'static str = "kvstore_epochs_start";
-    type Value = BigTableEntry;
+    type Value = Entry;
 
     async fn process(&self, checkpoint: &Arc<Checkpoint>) -> anyhow::Result<Vec<Self::Value>> {
         let Some(epoch_info) = checkpoint.epoch_info()? else {
@@ -29,15 +28,14 @@ impl Processor for EpochStartPipeline {
         };
 
         let epoch_start = EpochStartData::from(&epoch_info);
-        let entry = BigTableRow {
-            row_key: epoch_start.epoch.to_be_bytes().to_vec(),
-            cells: vec![Cell {
-                column: tables::epochs::col::START,
-                value: Bytes::from(bcs::to_bytes(&epoch_start)?),
-            }],
-            timestamp_ms: epoch_start.start_timestamp_ms,
-        }
-        .into_entry();
+        let entry = make_entry(
+            epoch_start.epoch.to_be_bytes().to_vec(),
+            [(
+                tables::epochs::col::START,
+                Bytes::from(bcs::to_bytes(&epoch_start)?),
+            )],
+            epoch_start.start_timestamp_ms,
+        );
 
         Ok(vec![entry])
     }
@@ -45,4 +43,5 @@ impl Processor for EpochStartPipeline {
 
 impl BigTableProcessor for EpochStartPipeline {
     const TABLE: &'static str = tables::epochs::NAME;
+    const MIN_EAGER_ROWS: usize = 1;
 }
