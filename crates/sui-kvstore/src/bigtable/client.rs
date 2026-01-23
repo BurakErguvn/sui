@@ -61,6 +61,30 @@ use crate::bigtable::proto::bigtable::v2::row_range::EndKey;
 
 use crate::bigtable::tables;
 
+/// Error returned when a batch write partially succeeds before encountering a failure.
+#[derive(Debug)]
+pub struct PartialWriteError {
+    pub error: anyhow::Error,
+    pub succeeded_keys: Vec<Bytes>,
+}
+
+impl std::fmt::Display for PartialWriteError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "partial write: {} succeeded, error: {}",
+            self.succeeded_keys.len(),
+            self.error
+        )
+    }
+}
+
+impl std::error::Error for PartialWriteError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.error.source()
+    }
+}
+
 #[derive(Clone)]
 struct AuthChannel {
     channel: Channel,
@@ -118,6 +142,10 @@ impl BigTableClient {
     }
 
     /// Write pre-built entries to BigTable.
+    ///
+    /// On partial failure (some entries succeed, some fail), returns a `PartialWriteError`
+    /// containing the keys that succeeded. Callers can remove succeeded keys from their
+    /// batch before retrying to avoid re-writing already committed data.
     pub async fn write_entries(
         &mut self,
         table: &str,
@@ -127,6 +155,9 @@ impl BigTableClient {
         if entries.is_empty() {
             return Ok(());
         }
+
+        let row_keys: Vec<Bytes> = entries.iter().map(|e| e.row_key.clone()).collect();
+        let mut succeeded_indices: Vec<usize> = Vec::new();
 
         let mut request = MutateRowsRequest {
             table_name: format!("{}{}", self.table_prefix, table),
@@ -139,14 +170,24 @@ impl BigTableClient {
         let mut response = self.client.mutate_rows(request).await?.into_inner();
         while let Some(part) = response.message().await? {
             for entry in part.entries {
-                if let Some(status) = entry.status
-                    && status.code != 0
-                {
-                    return Err(anyhow!(
-                        "bigtable write failed {} {}",
-                        status.code,
-                        status.message
-                    ));
+                if let Some(status) = entry.status {
+                    if status.code == 0 {
+                        succeeded_indices.push(entry.index as usize);
+                    } else {
+                        let succeeded_keys = succeeded_indices
+                            .iter()
+                            .filter_map(|&i| row_keys.get(i).cloned())
+                            .collect();
+                        return Err(PartialWriteError {
+                            error: anyhow!(
+                                "bigtable write failed {} {}",
+                                status.code,
+                                status.message
+                            ),
+                            succeeded_keys,
+                        }
+                        .into());
+                    }
                 }
             }
         }

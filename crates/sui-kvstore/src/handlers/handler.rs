@@ -3,22 +3,26 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::sync::RwLock;
 
+use bytes::Bytes;
 use sui_indexer_alt_framework::pipeline::Processor;
 use sui_indexer_alt_framework::pipeline::concurrent::BatchStatus;
 use sui_indexer_alt_framework::pipeline::concurrent::Handler;
 use sui_indexer_alt_framework_store_traits::Store;
 use sui_types::full_checkpoint_content::Checkpoint;
 
+use crate::bigtable::client::PartialWriteError;
 use crate::bigtable::proto::bigtable::v2::mutate_rows_request::Entry;
 use crate::bigtable::store::BigTableStore;
 
 /// Batch of BigTable entries.
 /// Uses BTreeMap for automatic deduplication by row_key.
+/// Uses RwLock for interior mutability so we can remove succeeded entries on partial write failures.
 #[derive(Default)]
 pub struct BigTableBatch {
-    pub entries: BTreeMap<Vec<u8>, Entry>,
-    pub total_mutations: usize,
+    pub entries: RwLock<BTreeMap<Bytes, Entry>>,
+    pub total_mutations: RwLock<usize>,
 }
 
 /// Extension of `Processor` that specifies a BigTable table name.
@@ -80,11 +84,14 @@ where
         batch: &mut Self::Batch,
         values: &mut std::vec::IntoIter<Self::Value>,
     ) -> BatchStatus {
-        for entry in values {
-            batch.total_mutations += entry.mutations.len();
-            batch.entries.insert(entry.row_key.to_vec(), entry);
+        let mut entries = batch.entries.write().unwrap();
+        let mut total_mutations = batch.total_mutations.write().unwrap();
 
-            if batch.total_mutations >= MAX_MUTATIONS {
+        for entry in values {
+            *total_mutations += entry.mutations.len();
+            entries.insert(entry.row_key.clone(), entry);
+
+            if *total_mutations >= MAX_MUTATIONS {
                 return BatchStatus::Ready;
             }
         }
@@ -97,13 +104,30 @@ where
         batch: &Self::Batch,
         conn: &mut <Self::Store as Store>::Connection<'a>,
     ) -> anyhow::Result<usize> {
-        if batch.entries.is_empty() {
-            return Ok(0);
+        let entries_to_write: Vec<Entry> = {
+            let entries = batch.entries.read().unwrap();
+            if entries.is_empty() {
+                return Ok(0);
+            }
+            entries.values().cloned().collect()
+        };
+        let count = entries_to_write.len();
+
+        match conn
+            .client()
+            .write_entries(P::TABLE, entries_to_write)
+            .await
+        {
+            Ok(()) => Ok(count),
+            Err(e) => {
+                if let Some(partial) = e.downcast_ref::<PartialWriteError>() {
+                    let mut entries = batch.entries.write().unwrap();
+                    for key in &partial.succeeded_keys {
+                        entries.remove(key);
+                    }
+                }
+                Err(e)
+            }
         }
-        let count = batch.entries.len();
-        conn.client()
-            .write_entries(P::TABLE, batch.entries.values().cloned())
-            .await?;
-        Ok(count)
     }
 }
