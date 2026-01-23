@@ -11,67 +11,94 @@ use sui_types::balance_change::derive_balance_changes_2;
 use sui_types::full_checkpoint_content::Checkpoint;
 use sui_types::transaction::Transaction;
 
-use crate::KeyValueStoreWriter as _;
-use crate::TransactionData;
+use crate::BigTableRow;
+use crate::Cell;
 use crate::bigtable::store::BigTableStore;
+use crate::tables;
 
 /// Pipeline that writes transactions to BigTable.
 pub struct TransactionsPipeline;
 
-/// All transactions from a single checkpoint.
-pub struct TransactionsBatch {
-    pub transactions: Vec<TransactionData>,
-}
-
 #[async_trait::async_trait]
 impl Processor for TransactionsPipeline {
     const NAME: &'static str = "kvstore_transactions";
-    type Value = TransactionsBatch;
+    type Value = BigTableRow;
 
     async fn process(&self, checkpoint: &Arc<Checkpoint>) -> anyhow::Result<Vec<Self::Value>> {
-        let mut transactions = Vec::with_capacity(checkpoint.transactions.len());
+        let timestamp_ms = checkpoint.summary.timestamp_ms;
+        let checkpoint_number = checkpoint.summary.sequence_number;
+        let mut rows = Vec::with_capacity(checkpoint.transactions.len());
 
         for tx in &checkpoint.transactions {
             let balance_changes = derive_balance_changes_2(&tx.effects, &checkpoint.object_set);
-            let unchanged_loaded_runtime_objects = tx.unchanged_loaded_runtime_objects.clone();
-
             let transaction =
                 Transaction::from_generic_sig_data(tx.transaction.clone(), tx.signatures.clone());
 
-            transactions.push(TransactionData {
-                transaction,
-                effects: tx.effects.clone(),
-                events: tx.events.clone(),
-                checkpoint_number: checkpoint.summary.sequence_number,
-                timestamp: checkpoint.summary.timestamp_ms,
-                balance_changes,
-                unchanged_loaded_runtime_objects,
+            use tables::transactions::col;
+            let cells = vec![
+                // Deprecated: full transaction for backwards compat (use DATA+SIGNATURES)
+                Cell {
+                    column: col::TX,
+                    value: bcs::to_bytes(&transaction)?,
+                },
+                Cell {
+                    column: col::EFFECTS,
+                    value: bcs::to_bytes(&tx.effects)?,
+                },
+                Cell {
+                    column: col::EVENTS,
+                    value: bcs::to_bytes(&tx.events)?,
+                },
+                Cell {
+                    column: col::TIMESTAMP,
+                    value: bcs::to_bytes(&timestamp_ms)?,
+                },
+                Cell {
+                    column: col::CHECKPOINT_NUMBER,
+                    value: bcs::to_bytes(&checkpoint_number)?,
+                },
+                Cell {
+                    column: col::DATA,
+                    value: bcs::to_bytes(&transaction.data().intent_message().value)?,
+                },
+                Cell {
+                    column: col::SIGNATURES,
+                    value: bcs::to_bytes(transaction.data().tx_signatures())?,
+                },
+                Cell {
+                    column: col::BALANCE_CHANGES,
+                    value: bcs::to_bytes(&balance_changes)?,
+                },
+                Cell {
+                    column: col::UNCHANGED_LOADED,
+                    value: bcs::to_bytes(&tx.unchanged_loaded_runtime_objects)?,
+                },
+            ];
+
+            rows.push(BigTableRow {
+                table: tables::transactions::NAME,
+                row_key: transaction.digest().inner().to_vec(),
+                cells,
+                timestamp_ms: Some(timestamp_ms),
             });
         }
 
-        if transactions.is_empty() {
-            return Ok(vec![]);
-        }
-        Ok(vec![TransactionsBatch { transactions }])
+        Ok(rows)
     }
 }
 
 #[async_trait::async_trait]
 impl Handler for TransactionsPipeline {
     type Store = BigTableStore;
-    type Batch = Option<TransactionsBatch>;
+    type Batch = Vec<BigTableRow>;
 
     fn batch(
         &self,
         batch: &mut Self::Batch,
         values: &mut std::vec::IntoIter<Self::Value>,
     ) -> BatchStatus {
-        if let Some(value) = values.next() {
-            *batch = Some(value);
-            BatchStatus::Ready
-        } else {
-            BatchStatus::Pending
-        }
+        batch.extend(values);
+        BatchStatus::Ready
     }
 
     async fn commit<'a>(
@@ -79,10 +106,11 @@ impl Handler for TransactionsPipeline {
         batch: &Self::Batch,
         conn: &mut <Self::Store as Store>::Connection<'a>,
     ) -> anyhow::Result<usize> {
-        let Some(batch) = batch else {
+        if batch.is_empty() {
             return Ok(0);
-        };
-        conn.client().save_transactions(&batch.transactions).await?;
-        Ok(batch.transactions.len())
+        }
+        let count = batch.len();
+        conn.client().write_rows(batch).await?;
+        Ok(count)
     }
 }

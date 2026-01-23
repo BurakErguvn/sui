@@ -7,61 +7,55 @@ use sui_indexer_alt_framework::pipeline::Processor;
 use sui_indexer_alt_framework::pipeline::concurrent::BatchStatus;
 use sui_indexer_alt_framework::pipeline::concurrent::Handler;
 use sui_indexer_alt_framework_store_traits::Store;
-use sui_types::base_types::ObjectID;
 use sui_types::base_types::ObjectType;
 use sui_types::full_checkpoint_content::Checkpoint;
 
-use crate::KeyValueStoreWriter as _;
+use crate::BigTableRow;
+use crate::Cell;
 use crate::bigtable::store::BigTableStore;
+use crate::tables;
 
 /// Pipeline that writes object types to BigTable.
 pub struct ObjectTypesPipeline;
 
-/// Collected object types from a checkpoint with timestamp for writing.
-pub struct ObjectTypesBatch {
-    pub object_types: Vec<(ObjectID, ObjectType)>,
-    pub timestamp_ms: u64,
-}
-
 #[async_trait::async_trait]
 impl Processor for ObjectTypesPipeline {
     const NAME: &'static str = "kvstore_object_types";
-    type Value = ObjectTypesBatch;
+    type Value = BigTableRow;
 
     async fn process(&self, checkpoint: &Arc<Checkpoint>) -> anyhow::Result<Vec<Self::Value>> {
-        let object_types: Vec<_> = checkpoint
-            .object_set
-            .iter()
-            .map(|obj| (obj.id(), ObjectType::from(obj)))
-            .collect();
+        let timestamp_ms = checkpoint.summary.timestamp_ms;
+        let mut rows = Vec::with_capacity(checkpoint.object_set.len());
 
-        if object_types.is_empty() {
-            return Ok(vec![]);
+        for obj in checkpoint.object_set.iter() {
+            let object_type = ObjectType::from(obj);
+            rows.push(BigTableRow {
+                table: tables::object_types::NAME,
+                row_key: obj.id().to_vec(),
+                cells: vec![Cell {
+                    column: tables::DEFAULT_COLUMN,
+                    value: bcs::to_bytes(&object_type)?,
+                }],
+                timestamp_ms: Some(timestamp_ms),
+            });
         }
 
-        Ok(vec![ObjectTypesBatch {
-            object_types,
-            timestamp_ms: checkpoint.summary.timestamp_ms,
-        }])
+        Ok(rows)
     }
 }
 
 #[async_trait::async_trait]
 impl Handler for ObjectTypesPipeline {
     type Store = BigTableStore;
-    type Batch = Option<ObjectTypesBatch>;
+    type Batch = Vec<BigTableRow>;
 
     fn batch(
         &self,
         batch: &mut Self::Batch,
         values: &mut std::vec::IntoIter<Self::Value>,
     ) -> BatchStatus {
-        if let Some(value) = values.next() {
-            *batch = Some(value);
-            BatchStatus::Ready
-        } else {
-            BatchStatus::Pending
-        }
+        batch.extend(values);
+        BatchStatus::Ready
     }
 
     async fn commit<'a>(
@@ -69,12 +63,11 @@ impl Handler for ObjectTypesPipeline {
         batch: &Self::Batch,
         conn: &mut <Self::Store as Store>::Connection<'a>,
     ) -> anyhow::Result<usize> {
-        let Some(batch) = batch else {
+        if batch.is_empty() {
             return Ok(0);
-        };
-        conn.client()
-            .save_object_types(&batch.object_types, batch.timestamp_ms)
-            .await?;
-        Ok(batch.object_types.len())
+        }
+        let count = batch.len();
+        conn.client().write_rows(batch).await?;
+        Ok(count)
     }
 }

@@ -12,9 +12,11 @@ use sui_types::full_checkpoint_content::Checkpoint;
 use sui_types::full_checkpoint_content::CheckpointData;
 use sui_types::storage::EpochInfo;
 
+use crate::BigTableRow;
+use crate::Cell;
 use crate::KeyValueStoreReader as _;
-use crate::KeyValueStoreWriter as _;
 use crate::bigtable::store::BigTableStore;
+use crate::tables;
 
 /// Pipeline that writes epoch data in the legacy format to BigTable.
 /// This maintains backwards compatibility during migration.
@@ -61,6 +63,18 @@ impl Processor for EpochLegacyPipeline {
     }
 }
 
+fn epoch_info_to_row(epoch: &EpochInfo) -> anyhow::Result<BigTableRow> {
+    Ok(BigTableRow {
+        table: tables::epochs::NAME,
+        row_key: epoch.epoch.to_be_bytes().to_vec(),
+        cells: vec![Cell {
+            column: tables::DEFAULT_COLUMN,
+            value: bcs::to_bytes(epoch)?,
+        }],
+        timestamp_ms: epoch.end_timestamp_ms.or(epoch.start_timestamp_ms),
+    })
+}
+
 #[async_trait::async_trait]
 impl Handler for EpochLegacyPipeline {
     type Store = BigTableStore;
@@ -88,7 +102,9 @@ impl Handler for EpochLegacyPipeline {
             return Ok(0);
         };
 
-        // Update previous epoch with end info if needed
+        let mut rows = Vec::with_capacity(2);
+
+        // Update previous epoch with end info if needed (read-modify-write)
         if let Some(prev_update) = &epoch_batch.prev_epoch_update {
             let mut prev = conn
                 .client()
@@ -102,13 +118,13 @@ impl Handler for EpochLegacyPipeline {
                 })?;
             prev.end_checkpoint = prev_update.end_checkpoint;
             prev.end_timestamp_ms = prev_update.end_timestamp_ms;
-            conn.client().save_epoch(prev).await?;
+            rows.push(epoch_info_to_row(&prev)?);
         }
 
         // Write the new epoch info
-        conn.client()
-            .save_epoch(epoch_batch.epoch_info.clone())
-            .await?;
+        rows.push(epoch_info_to_row(&epoch_batch.epoch_info)?);
+
+        conn.client().write_rows(&rows).await?;
         Ok(1)
     }
 }

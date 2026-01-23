@@ -9,58 +9,62 @@ use sui_indexer_alt_framework::pipeline::concurrent::Handler;
 use sui_indexer_alt_framework_store_traits::Store;
 use sui_types::full_checkpoint_content::Checkpoint;
 
+use crate::BigTableRow;
+use crate::Cell;
 use crate::EpochEndData;
-use crate::KeyValueStoreWriter as _;
 use crate::bigtable::store::BigTableStore;
+use crate::tables;
 
 /// Pipeline that writes epoch end data to BigTable.
 /// This is written when a new epoch starts (for the previous epoch).
 pub struct EpochEndPipeline;
 
-/// Epoch end data with the epoch ID.
-pub struct EpochEndBatch {
-    pub epoch_id: u64,
-    pub end_data: EpochEndData,
-}
-
 #[async_trait::async_trait]
 impl Processor for EpochEndPipeline {
     const NAME: &'static str = "kvstore_epochs_end";
-    type Value = EpochEndBatch;
+    type Value = BigTableRow;
 
     async fn process(&self, checkpoint: &Arc<Checkpoint>) -> anyhow::Result<Vec<Self::Value>> {
-        match checkpoint.epoch_info()? {
-            Some(epoch_info) if epoch_info.epoch > 0 => {
-                let end_data = EpochEndData {
-                    end_timestamp_ms: epoch_info.start_timestamp_ms,
-                    end_checkpoint: epoch_info.start_checkpoint.map(|sq| sq - 1),
-                };
-                Ok(vec![EpochEndBatch {
-                    epoch_id: epoch_info.epoch - 1,
-                    end_data,
-                }])
-            }
-            _ => Ok(vec![]),
+        let Some(epoch_info) = checkpoint.epoch_info()? else {
+            return Ok(vec![]);
+        };
+
+        if epoch_info.epoch == 0 {
+            return Ok(vec![]);
         }
+
+        let epoch_id = epoch_info.epoch - 1;
+        let end_data = EpochEndData {
+            end_timestamp_ms: epoch_info.start_timestamp_ms,
+            end_checkpoint: epoch_info.start_checkpoint.map(|sq| sq - 1),
+        };
+
+        let row = BigTableRow {
+            table: tables::epochs::NAME,
+            row_key: epoch_id.to_be_bytes().to_vec(),
+            cells: vec![Cell {
+                column: tables::epochs::col::END,
+                value: bcs::to_bytes(&end_data)?,
+            }],
+            timestamp_ms: end_data.end_timestamp_ms,
+        };
+
+        Ok(vec![row])
     }
 }
 
 #[async_trait::async_trait]
 impl Handler for EpochEndPipeline {
     type Store = BigTableStore;
-    type Batch = Option<EpochEndBatch>;
+    type Batch = Vec<BigTableRow>;
 
     fn batch(
         &self,
         batch: &mut Self::Batch,
         values: &mut std::vec::IntoIter<Self::Value>,
     ) -> BatchStatus {
-        if let Some(value) = values.next() {
-            *batch = Some(value);
-            BatchStatus::Ready
-        } else {
-            BatchStatus::Pending
-        }
+        batch.extend(values);
+        BatchStatus::Ready
     }
 
     async fn commit<'a>(
@@ -68,12 +72,11 @@ impl Handler for EpochEndPipeline {
         batch: &Self::Batch,
         conn: &mut <Self::Store as Store>::Connection<'a>,
     ) -> anyhow::Result<usize> {
-        let Some(epoch_end) = batch else {
+        if batch.is_empty() {
             return Ok(0);
-        };
-        conn.client()
-            .save_epoch_end(epoch_end.epoch_id, &epoch_end.end_data)
-            .await?;
-        Ok(1)
+        }
+        let count = batch.len();
+        conn.client().write_rows(batch).await?;
+        Ok(count)
     }
 }

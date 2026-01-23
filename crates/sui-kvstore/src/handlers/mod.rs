@@ -9,10 +9,11 @@ mod object_types;
 mod objects;
 mod transactions;
 
+pub use checkpoints::CheckpointsByDigestPipeline;
 pub use checkpoints::CheckpointsPipeline;
-pub use epochs_end::{EpochEndBatch, EpochEndPipeline};
+pub use epochs_end::EpochEndPipeline;
 pub use epochs_legacy::{EpochLegacyBatch, EpochLegacyPipeline, PrevEpochUpdate};
 pub use epochs_start::EpochStartPipeline;
-pub use object_types::{ObjectTypesBatch, ObjectTypesPipeline};
-pub use objects::{ObjectsBatch, ObjectsPipeline};
+pub use object_types::ObjectTypesPipeline;
+pub use objects::ObjectsPipeline;
 pub use transactions::TransactionsPipeline;

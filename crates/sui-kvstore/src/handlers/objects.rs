@@ -8,53 +8,55 @@ use sui_indexer_alt_framework::pipeline::concurrent::BatchStatus;
 use sui_indexer_alt_framework::pipeline::concurrent::Handler;
 use sui_indexer_alt_framework_store_traits::Store;
 use sui_types::full_checkpoint_content::Checkpoint;
-use sui_types::object::Object;
+use sui_types::storage::ObjectKey;
 
-use crate::KeyValueStoreWriter as _;
+use crate::BigTableClient;
+use crate::BigTableRow;
+use crate::Cell;
 use crate::bigtable::store::BigTableStore;
+use crate::tables;
 
 /// Pipeline that writes objects to BigTable.
 pub struct ObjectsPipeline;
 
-/// Collected objects from a checkpoint with timestamp for writing.
-pub struct ObjectsBatch {
-    pub objects: Vec<Object>,
-    pub timestamp_ms: u64,
-}
-
 #[async_trait::async_trait]
 impl Processor for ObjectsPipeline {
     const NAME: &'static str = "kvstore_objects";
-    type Value = ObjectsBatch;
+    type Value = BigTableRow;
 
     async fn process(&self, checkpoint: &Arc<Checkpoint>) -> anyhow::Result<Vec<Self::Value>> {
-        let objects: Vec<Object> = checkpoint.object_set.iter().cloned().collect();
-        if objects.is_empty() {
-            return Ok(vec![]);
+        let timestamp_ms = checkpoint.summary.timestamp_ms;
+        let mut rows = Vec::with_capacity(checkpoint.object_set.len());
+
+        for object in checkpoint.object_set.iter() {
+            let object_key = ObjectKey(object.id(), object.version());
+            rows.push(BigTableRow {
+                table: tables::objects::NAME,
+                row_key: BigTableClient::raw_object_key(&object_key)?,
+                cells: vec![Cell {
+                    column: tables::DEFAULT_COLUMN,
+                    value: bcs::to_bytes(object)?,
+                }],
+                timestamp_ms: Some(timestamp_ms),
+            });
         }
-        Ok(vec![ObjectsBatch {
-            objects,
-            timestamp_ms: checkpoint.summary.timestamp_ms,
-        }])
+
+        Ok(rows)
     }
 }
 
 #[async_trait::async_trait]
 impl Handler for ObjectsPipeline {
     type Store = BigTableStore;
-    type Batch = Option<ObjectsBatch>;
+    type Batch = Vec<BigTableRow>;
 
     fn batch(
         &self,
         batch: &mut Self::Batch,
         values: &mut std::vec::IntoIter<Self::Value>,
     ) -> BatchStatus {
-        if let Some(value) = values.next() {
-            *batch = Some(value);
-            BatchStatus::Ready
-        } else {
-            BatchStatus::Pending
-        }
+        batch.extend(values);
+        BatchStatus::Ready
     }
 
     async fn commit<'a>(
@@ -62,13 +64,11 @@ impl Handler for ObjectsPipeline {
         batch: &Self::Batch,
         conn: &mut <Self::Store as Store>::Connection<'a>,
     ) -> anyhow::Result<usize> {
-        let Some(batch) = batch else {
+        if batch.is_empty() {
             return Ok(0);
-        };
-        let object_refs: Vec<_> = batch.objects.iter().collect();
-        conn.client()
-            .save_objects(&object_refs, batch.timestamp_ms)
-            .await?;
-        Ok(batch.objects.len())
+        }
+        let count = batch.len();
+        conn.client().write_rows(batch).await?;
+        Ok(count)
     }
 }
