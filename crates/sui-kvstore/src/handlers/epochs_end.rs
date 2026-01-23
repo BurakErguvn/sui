@@ -9,6 +9,7 @@ use sui_types::full_checkpoint_content::Checkpoint;
 use crate::BigTableRow;
 use crate::Cell;
 use crate::EpochEndData;
+use crate::handlers::BigTableProcessor;
 use crate::tables;
 
 /// Pipeline that writes epoch end data to BigTable.
@@ -37,7 +38,6 @@ impl Processor for EpochEndPipeline {
         };
 
         let row = BigTableRow {
-            table: tables::epochs::NAME,
             row_key: epoch_id.to_be_bytes().to_vec(),
             cells: vec![Cell {
                 column: tables::epochs::col::END,
@@ -48,4 +48,8 @@ impl Processor for EpochEndPipeline {
 
         Ok(vec![row])
     }
+}
+
+impl BigTableProcessor for EpochEndPipeline {
+    const TABLE: &'static str = tables::epochs::NAME;
 }

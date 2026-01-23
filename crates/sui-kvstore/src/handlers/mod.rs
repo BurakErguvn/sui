@@ -15,7 +15,7 @@ pub use checkpoints::CheckpointsPipeline;
 pub use epochs_end::EpochEndPipeline;
 pub use epochs_legacy::{EpochLegacyBatch, EpochLegacyPipeline, PrevEpochUpdate};
 pub use epochs_start::EpochStartPipeline;
-pub use handler::BigTableHandler;
+pub use handler::{BigTableHandler, BigTableProcessor};
 pub use object_types::ObjectTypesPipeline;
 pub use objects::ObjectsPipeline;
 pub use transactions::TransactionsPipeline;

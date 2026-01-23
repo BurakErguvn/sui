@@ -10,6 +10,7 @@ use sui_types::transaction::Transaction;
 
 use crate::BigTableRow;
 use crate::Cell;
+use crate::handlers::BigTableProcessor;
 use crate::tables;
 
 /// Pipeline that writes transactions to BigTable.
@@ -73,7 +74,6 @@ impl Processor for TransactionsPipeline {
             ];
 
             rows.push(BigTableRow {
-                table: tables::transactions::NAME,
                 row_key: transaction.digest().inner().to_vec(),
                 cells,
                 timestamp_ms: Some(timestamp_ms),
@@ -82,4 +82,8 @@ impl Processor for TransactionsPipeline {
 
         Ok(rows)
     }
+}
+
+impl BigTableProcessor for TransactionsPipeline {
+    const TABLE: &'static str = tables::transactions::NAME;
 }

@@ -9,6 +9,7 @@ use sui_types::full_checkpoint_content::Checkpoint;
 
 use crate::BigTableRow;
 use crate::Cell;
+use crate::handlers::BigTableProcessor;
 use crate::tables;
 
 /// Pipeline that writes object types to BigTable.
@@ -27,7 +28,6 @@ impl Processor for ObjectTypesPipeline {
         for obj in checkpoint.object_set.iter() {
             let object_type = ObjectType::from(obj);
             rows.push(BigTableRow {
-                table: tables::object_types::NAME,
                 row_key: obj.id().to_vec(),
                 cells: vec![Cell {
                     column: tables::DEFAULT_COLUMN,
@@ -39,4 +39,8 @@ impl Processor for ObjectTypesPipeline {
 
         Ok(rows)
     }
+}
+
+impl BigTableProcessor for ObjectTypesPipeline {
+    const TABLE: &'static str = tables::object_types::NAME;
 }

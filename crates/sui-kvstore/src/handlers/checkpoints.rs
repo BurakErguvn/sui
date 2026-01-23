@@ -8,6 +8,7 @@ use sui_types::full_checkpoint_content::Checkpoint;
 
 use crate::BigTableRow;
 use crate::Cell;
+use crate::handlers::BigTableProcessor;
 use crate::tables;
 
 /// Pipeline that writes checkpoint summaries to the `checkpoints` table in BigTable.
@@ -28,7 +29,6 @@ impl Processor for CheckpointsPipeline {
         use tables::checkpoints::col as cp;
 
         let row = BigTableRow {
-            table: tables::checkpoints::NAME,
             row_key: sequence_key,
             cells: vec![
                 Cell {
@@ -51,6 +51,10 @@ impl Processor for CheckpointsPipeline {
     }
 }
 
+impl BigTableProcessor for CheckpointsPipeline {
+    const TABLE: &'static str = tables::checkpoints::NAME;
+}
+
 /// Pipeline that writes checkpoint digest -> sequence number index to the
 /// `checkpoints_by_digest` table in BigTable.
 /// Wrap with `BigTableHandler` for the full `concurrent::Handler` implementation.
@@ -67,7 +71,6 @@ impl Processor for CheckpointsByDigestPipeline {
         let sequence_key = summary.sequence_number.to_be_bytes().to_vec();
 
         let row = BigTableRow {
-            table: tables::checkpoints_by_digest::NAME,
             row_key: checkpoint.summary.digest().inner().to_vec(),
             cells: vec![Cell {
                 column: tables::DEFAULT_COLUMN,
@@ -78,4 +81,8 @@ impl Processor for CheckpointsByDigestPipeline {
 
         Ok(vec![row])
     }
+}
+
+impl BigTableProcessor for CheckpointsByDigestPipeline {
+    const TABLE: &'static str = tables::checkpoints_by_digest::NAME;
 }

@@ -128,29 +128,16 @@ impl BigTableClient {
     }
 
     /// Write pre-serialized rows to BigTable.
-    /// Rows can target different tables; they are grouped by table for efficient writes.
-    pub async fn write_rows(&mut self, rows: &[BigTableRow]) -> Result<()> {
-        use std::collections::HashMap;
-
-        // Group rows by table name
-        let mut by_table: HashMap<&'static str, Vec<_>> = HashMap::new();
-        for row in rows {
-            by_table.entry(row.table).or_default().push(row);
-        }
-
-        // Write each table's rows
-        for (table_name, table_rows) in by_table {
-            let items = table_rows.iter().map(|row| {
-                let cells: Vec<(&str, Vec<u8>)> = row
-                    .cells
-                    .iter()
-                    .map(|cell| (cell.column, cell.value.clone()))
-                    .collect();
-                (row.row_key.clone(), cells, row.timestamp_ms)
-            });
-            self.multi_set(table_name, items).await?;
-        }
-        Ok(())
+    pub async fn write_rows(&mut self, table: &str, rows: &[BigTableRow]) -> Result<()> {
+        let items = rows.iter().map(|row| {
+            let cells: Vec<(&str, Vec<u8>)> = row
+                .cells
+                .iter()
+                .map(|cell| (cell.column, cell.value.clone()))
+                .collect();
+            (row.row_key.clone(), cells, row.timestamp_ms)
+        });
+        self.multi_set(table, items).await
     }
 
     /// Generate a raw object key from ObjectKey.
@@ -581,19 +568,6 @@ impl BigTableClient {
     }
 
     async fn multi_set(
-        &mut self,
-        table_name: &str,
-        values: impl IntoIterator<Item = (Bytes, Vec<(&str, Bytes)>, Option<TimestampMs>)>
-        + std::marker::Send,
-    ) -> Result<()> {
-        for chunk in values.into_iter().collect::<Vec<_>>().chunks(50_000) {
-            self.multi_set_internal(table_name, chunk.iter().cloned())
-                .await?;
-        }
-        Ok(())
-    }
-
-    async fn multi_set_internal(
         &mut self,
         table_name: &str,
         values: impl IntoIterator<Item = (Bytes, Vec<(&str, Bytes)>, Option<TimestampMs>)>

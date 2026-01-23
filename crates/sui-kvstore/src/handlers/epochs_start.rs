@@ -9,6 +9,7 @@ use sui_types::full_checkpoint_content::Checkpoint;
 use crate::BigTableRow;
 use crate::Cell;
 use crate::EpochStartData;
+use crate::handlers::BigTableProcessor;
 use crate::tables;
 
 /// Pipeline that writes epoch start data to BigTable.
@@ -27,7 +28,6 @@ impl Processor for EpochStartPipeline {
 
         let epoch_start = EpochStartData::from(&epoch_info);
         let row = BigTableRow {
-            table: tables::epochs::NAME,
             row_key: epoch_start.epoch.to_be_bytes().to_vec(),
             cells: vec![Cell {
                 column: tables::epochs::col::START,
@@ -38,4 +38,8 @@ impl Processor for EpochStartPipeline {
 
         Ok(vec![row])
     }
+}
+
+impl BigTableProcessor for EpochStartPipeline {
+    const TABLE: &'static str = tables::epochs::NAME;
 }

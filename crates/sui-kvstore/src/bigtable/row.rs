@@ -11,8 +11,13 @@ pub struct Cell {
 
 /// A complete row ready to be written to BigTable.
 pub struct BigTableRow {
-    pub table: &'static str,
     pub row_key: Vec<u8>,
     pub cells: Vec<Cell>,
     pub timestamp_ms: Option<u64>,
+}
+
+impl BigTableRow {
+    pub fn size(&self) -> usize {
+        self.row_key.len() + self.cells.iter().map(|c| c.value.len()).sum::<usize>()
+    }
 }

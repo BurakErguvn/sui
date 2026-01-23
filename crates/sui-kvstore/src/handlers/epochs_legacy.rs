@@ -65,7 +65,6 @@ impl Processor for EpochLegacyPipeline {
 
 fn epoch_info_to_row(epoch: &EpochInfo) -> anyhow::Result<BigTableRow> {
     Ok(BigTableRow {
-        table: tables::epochs::NAME,
         row_key: epoch.epoch.to_be_bytes().to_vec(),
         cells: vec![Cell {
             column: tables::DEFAULT_COLUMN,
@@ -124,7 +123,9 @@ impl Handler for EpochLegacyPipeline {
         // Write the new epoch info
         rows.push(epoch_info_to_row(&epoch_batch.epoch_info)?);
 
-        conn.client().write_rows(&rows).await?;
+        conn.client()
+            .write_rows(tables::epochs::NAME, &rows)
+            .await?;
         Ok(1)
     }
 }

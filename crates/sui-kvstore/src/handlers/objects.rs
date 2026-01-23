@@ -10,6 +10,7 @@ use sui_types::storage::ObjectKey;
 use crate::BigTableClient;
 use crate::BigTableRow;
 use crate::Cell;
+use crate::handlers::BigTableProcessor;
 use crate::tables;
 
 /// Pipeline that writes objects to BigTable.
@@ -28,7 +29,6 @@ impl Processor for ObjectsPipeline {
         for object in checkpoint.object_set.iter() {
             let object_key = ObjectKey(object.id(), object.version());
             rows.push(BigTableRow {
-                table: tables::objects::NAME,
                 row_key: BigTableClient::raw_object_key(&object_key)?,
                 cells: vec![Cell {
                     column: tables::DEFAULT_COLUMN,
@@ -40,4 +40,8 @@ impl Processor for ObjectsPipeline {
 
         Ok(rows)
     }
+}
+
+impl BigTableProcessor for ObjectsPipeline {
+    const TABLE: &'static str = tables::objects::NAME;
 }
