@@ -22,11 +22,9 @@ use http::Response;
 use prometheus::Registry;
 use sui_types::base_types::EpochId;
 use sui_types::base_types::ObjectID;
-use sui_types::base_types::ObjectType;
 use sui_types::base_types::TransactionDigest;
 use sui_types::digests::CheckpointDigest;
 use sui_types::effects::TransactionEvents;
-use sui_types::full_checkpoint_content::CheckpointData;
 use sui_types::messages_checkpoint::CheckpointSequenceNumber;
 use sui_types::messages_checkpoint::CheckpointSummary;
 use sui_types::messages_consensus::TimestampMs;
@@ -42,10 +40,7 @@ use tonic::transport::ClientTlsConfig;
 use tracing::error;
 
 use crate::Checkpoint;
-use crate::EpochEndData;
-use crate::EpochStartData;
 use crate::KeyValueStoreReader;
-use crate::KeyValueStoreWriter;
 use crate::PipelineWatermark;
 use crate::TransactionData;
 use crate::TransactionEventsData;
@@ -88,165 +83,6 @@ pub struct BigTableClient {
     client_name: String,
     metrics: Option<Arc<KvMetrics>>,
     app_profile_id: Option<String>,
-}
-
-#[async_trait]
-impl KeyValueStoreWriter for BigTableClient {
-    async fn save_objects(&mut self, objects: &[&Object], timestamp_ms: TimestampMs) -> Result<()> {
-        let mut items = Vec::with_capacity(objects.len());
-        for object in objects {
-            let object_key = ObjectKey(object.id(), object.version());
-            items.push((
-                Self::raw_object_key(&object_key)?,
-                vec![(tables::DEFAULT_COLUMN, bcs::to_bytes(object)?)],
-            ));
-        }
-        self.multi_set(tables::objects::NAME, items, Some(timestamp_ms))
-            .await
-    }
-
-    async fn save_transactions(&mut self, transactions: &[TransactionData]) -> Result<()> {
-        let mut items = Vec::with_capacity(transactions.len());
-        let mut timestamp_ms = None;
-        for transaction in transactions {
-            timestamp_ms = Some(transaction.timestamp);
-            use tables::transactions::col as tx;
-            let cells = vec![
-                // Deprecated: full transaction for backwards compat (use DATA+SIGNATURES)
-                (tx::TX, bcs::to_bytes(&transaction.transaction)?),
-                (tx::EFFECTS, bcs::to_bytes(&transaction.effects)?),
-                (tx::EVENTS, bcs::to_bytes(&transaction.events)?),
-                (tx::TIMESTAMP, bcs::to_bytes(&transaction.timestamp)?),
-                (
-                    tx::CHECKPOINT_NUMBER,
-                    bcs::to_bytes(&transaction.checkpoint_number)?,
-                ),
-                (
-                    tx::DATA,
-                    bcs::to_bytes(&transaction.transaction.data().intent_message().value)?,
-                ),
-                (
-                    tx::SIGNATURES,
-                    bcs::to_bytes(transaction.transaction.data().tx_signatures())?,
-                ),
-                (
-                    tx::BALANCE_CHANGES,
-                    bcs::to_bytes(&transaction.balance_changes)?,
-                ),
-                (
-                    tx::UNCHANGED_LOADED,
-                    bcs::to_bytes(&transaction.unchanged_loaded_runtime_objects)?,
-                ),
-            ];
-            items.push((transaction.transaction.digest().inner().to_vec(), cells));
-        }
-        self.multi_set(tables::transactions::NAME, items, timestamp_ms)
-            .await
-    }
-
-    async fn save_checkpoint(&mut self, checkpoint: &CheckpointData) -> Result<()> {
-        let summary = &checkpoint.checkpoint_summary.data();
-        let timestamp = summary.timestamp_ms;
-        let contents = &checkpoint.checkpoint_contents;
-        let signatures = &checkpoint.checkpoint_summary.auth_sig();
-        let key = summary.sequence_number.to_be_bytes().to_vec();
-        use tables::checkpoints::col as cp;
-        let cells = vec![
-            (cp::SUMMARY, bcs::to_bytes(summary)?),
-            (cp::SIGNATURES, bcs::to_bytes(signatures)?),
-            (cp::CONTENTS, bcs::to_bytes(contents)?),
-        ];
-        self.multi_set(
-            tables::checkpoints::NAME,
-            [(key.clone(), cells)],
-            Some(timestamp),
-        )
-        .await?;
-        self.multi_set(
-            tables::checkpoints_by_digest::NAME,
-            [(
-                checkpoint.checkpoint_summary.digest().inner().to_vec(),
-                vec![(tables::DEFAULT_COLUMN, key)],
-            )],
-            Some(timestamp),
-        )
-        .await
-    }
-
-    /// Deprecated: Writes to legacy watermark tables. Use set_pipeline_watermark instead.
-    async fn save_watermark(&mut self, watermark: CheckpointSequenceNumber) -> Result<()> {
-        let watermark_bytes = watermark.to_be_bytes().to_vec();
-        self.multi_set(
-            tables::watermark_alt_legacy::NAME,
-            [(
-                vec![0],
-                vec![(tables::DEFAULT_COLUMN, watermark_bytes.clone())],
-            )],
-            Some(watermark),
-        )
-        .await?;
-        self.multi_set(
-            tables::watermark_legacy::NAME,
-            [(watermark_bytes, vec![(tables::DEFAULT_COLUMN, vec![])])],
-            None,
-        )
-        .await
-    }
-
-    /// Deprecated: Writes full EpochInfo. Use save_epoch_start/save_epoch_end instead.
-    async fn save_epoch(&mut self, epoch: EpochInfo) -> Result<()> {
-        let key = epoch.epoch.to_be_bytes().to_vec();
-        self.multi_set(
-            tables::epochs::NAME,
-            [(key, vec![(tables::DEFAULT_COLUMN, bcs::to_bytes(&epoch)?)])],
-            epoch.end_timestamp_ms.or(epoch.start_timestamp_ms),
-        )
-        .await
-    }
-
-    async fn save_object_types(
-        &mut self,
-        object_types: &[(ObjectID, ObjectType)],
-        timestamp_ms: TimestampMs,
-    ) -> Result<()> {
-        let items: Vec<_> = object_types
-            .iter()
-            .map(|(object_id, object_type)| {
-                Ok((
-                    object_id.to_vec(),
-                    vec![(tables::DEFAULT_COLUMN, bcs::to_bytes(object_type)?)],
-                ))
-            })
-            .collect::<Result<_>>()?;
-        self.multi_set(tables::object_types::NAME, items, Some(timestamp_ms))
-            .await
-    }
-
-    async fn save_epoch_start(&mut self, epoch: &EpochStartData) -> Result<()> {
-        let key = epoch.epoch.to_be_bytes().to_vec();
-        self.multi_set(
-            tables::epochs::NAME,
-            [(
-                key,
-                vec![(tables::epochs::col::START, bcs::to_bytes(epoch)?)],
-            )],
-            epoch.start_timestamp_ms,
-        )
-        .await
-    }
-
-    async fn save_epoch_end(&mut self, epoch_id: u64, end_data: &EpochEndData) -> Result<()> {
-        let key = epoch_id.to_be_bytes().to_vec();
-        self.multi_set(
-            tables::epochs::NAME,
-            [(
-                key,
-                vec![(tables::epochs::col::END, bcs::to_bytes(end_data)?)],
-            )],
-            end_data.end_timestamp_ms,
-        )
-        .await
-    }
 }
 
 impl BigTableClient {

@@ -18,7 +18,9 @@ use sui_indexer_alt_framework::pipeline::CommitterConfig;
 use sui_indexer_alt_framework::pipeline::concurrent::ConcurrentConfig;
 use sui_indexer_alt_metrics::MetricsArgs;
 use sui_kvstore::BigTableClient;
+use sui_kvstore::BigTableHandler;
 use sui_kvstore::BigTableStore;
+use sui_kvstore::CheckpointsByDigestPipeline;
 use sui_kvstore::CheckpointsPipeline;
 use sui_kvstore::EpochEndPipeline;
 use sui_kvstore::EpochLegacyPipeline;
@@ -107,31 +109,38 @@ async fn main() -> Result<()> {
         ..Default::default()
     };
 
-    // Register per-table pipelines
+    // Register per-table pipelines (wrapped in BigTableHandler for common batch/commit logic)
     indexer
-        .concurrent_pipeline(ObjectsPipeline, config.clone())
+        .concurrent_pipeline(BigTableHandler::new(ObjectsPipeline), config.clone())
         .await?;
     indexer
-        .concurrent_pipeline(TransactionsPipeline, config.clone())
+        .concurrent_pipeline(BigTableHandler::new(TransactionsPipeline), config.clone())
         .await?;
     indexer
-        .concurrent_pipeline(CheckpointsPipeline, config.clone())
+        .concurrent_pipeline(BigTableHandler::new(CheckpointsPipeline), config.clone())
         .await?;
     indexer
-        .concurrent_pipeline(ObjectTypesPipeline, config.clone())
+        .concurrent_pipeline(
+            BigTableHandler::new(CheckpointsByDigestPipeline),
+            config.clone(),
+        )
         .await?;
     indexer
-        .concurrent_pipeline(EpochStartPipeline, config.clone())
+        .concurrent_pipeline(BigTableHandler::new(ObjectTypesPipeline), config.clone())
         .await?;
     indexer
-        .concurrent_pipeline(EpochEndPipeline, config.clone())
+        .concurrent_pipeline(BigTableHandler::new(EpochStartPipeline), config.clone())
+        .await?;
+    indexer
+        .concurrent_pipeline(BigTableHandler::new(EpochEndPipeline), config.clone())
         .await?;
     // DEPRECATED. Delete after migrating readers to new columns.
+    // EpochLegacyPipeline has its own Handler impl due to read-modify-write pattern.
     indexer
         .concurrent_pipeline(EpochLegacyPipeline, config)
         .await?;
 
-    info!("Indexer created with {} pipelines", 7);
+    info!("Indexer created with {} pipelines", 8);
 
     // Run the indexer
     let metrics_handle = metrics_service.run().await?;

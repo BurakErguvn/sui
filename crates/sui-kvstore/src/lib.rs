@@ -9,7 +9,6 @@ use serde::Deserialize;
 use serde::Serialize;
 use sui_types::balance_change::BalanceChange;
 use sui_types::base_types::ObjectID;
-use sui_types::base_types::ObjectType;
 use sui_types::committee::EpochId;
 use sui_types::crypto::AuthorityStrongQuorumSignInfo;
 use sui_types::digests::CheckpointDigest;
@@ -17,11 +16,9 @@ use sui_types::digests::TransactionDigest;
 use sui_types::effects::TransactionEffects;
 use sui_types::effects::TransactionEvents;
 use sui_types::event::Event;
-use sui_types::full_checkpoint_content::CheckpointData;
 use sui_types::messages_checkpoint::CheckpointContents;
 use sui_types::messages_checkpoint::CheckpointSequenceNumber;
 use sui_types::messages_checkpoint::CheckpointSummary;
-use sui_types::messages_consensus::TimestampMs;
 use sui_types::object::Object;
 use sui_types::storage::EpochInfo;
 use sui_types::storage::ObjectKey;
@@ -33,6 +30,7 @@ pub use crate::bigtable::row::Cell;
 pub use crate::bigtable::store::BigTableConnection;
 pub use crate::bigtable::store::BigTableStore;
 pub use crate::bigtable::tables;
+pub use crate::handlers::BigTableHandler;
 pub use crate::handlers::CheckpointsByDigestPipeline;
 pub use crate::handlers::CheckpointsPipeline;
 pub use crate::handlers::EpochEndPipeline;
@@ -68,22 +66,6 @@ pub trait KeyValueStoreReader {
         &mut self,
         keys: &[TransactionDigest],
     ) -> Result<Vec<(TransactionDigest, TransactionEventsData)>>;
-}
-
-#[async_trait]
-pub trait KeyValueStoreWriter {
-    async fn save_objects(&mut self, objects: &[&Object], timestamp_ms: TimestampMs) -> Result<()>;
-    async fn save_transactions(&mut self, transactions: &[TransactionData]) -> Result<()>;
-    async fn save_checkpoint(&mut self, checkpoint: &CheckpointData) -> Result<()>;
-    async fn save_watermark(&mut self, watermark: CheckpointSequenceNumber) -> Result<()>;
-    async fn save_epoch(&mut self, epoch: EpochInfo) -> Result<()>;
-    async fn save_object_types(
-        &mut self,
-        object_types: &[(ObjectID, ObjectType)],
-        timestamp_ms: TimestampMs,
-    ) -> Result<()>;
-    async fn save_epoch_start(&mut self, epoch: &EpochStartData) -> Result<()>;
-    async fn save_epoch_end(&mut self, epoch_id: u64, end_data: &EpochEndData) -> Result<()>;
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

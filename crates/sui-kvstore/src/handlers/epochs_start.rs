@@ -4,18 +4,15 @@
 use std::sync::Arc;
 
 use sui_indexer_alt_framework::pipeline::Processor;
-use sui_indexer_alt_framework::pipeline::concurrent::BatchStatus;
-use sui_indexer_alt_framework::pipeline::concurrent::Handler;
-use sui_indexer_alt_framework_store_traits::Store;
 use sui_types::full_checkpoint_content::Checkpoint;
 
 use crate::BigTableRow;
 use crate::Cell;
 use crate::EpochStartData;
-use crate::bigtable::store::BigTableStore;
 use crate::tables;
 
 /// Pipeline that writes epoch start data to BigTable.
+/// Wrap with `BigTableHandler` for the full `concurrent::Handler` implementation.
 pub struct EpochStartPipeline;
 
 #[async_trait::async_trait]
@@ -40,33 +37,5 @@ impl Processor for EpochStartPipeline {
         };
 
         Ok(vec![row])
-    }
-}
-
-#[async_trait::async_trait]
-impl Handler for EpochStartPipeline {
-    type Store = BigTableStore;
-    type Batch = Vec<BigTableRow>;
-
-    fn batch(
-        &self,
-        batch: &mut Self::Batch,
-        values: &mut std::vec::IntoIter<Self::Value>,
-    ) -> BatchStatus {
-        batch.extend(values);
-        BatchStatus::Ready
-    }
-
-    async fn commit<'a>(
-        &self,
-        batch: &Self::Batch,
-        conn: &mut <Self::Store as Store>::Connection<'a>,
-    ) -> anyhow::Result<usize> {
-        if batch.is_empty() {
-            return Ok(0);
-        }
-        let count = batch.len();
-        conn.client().write_rows(batch).await?;
-        Ok(count)
     }
 }
