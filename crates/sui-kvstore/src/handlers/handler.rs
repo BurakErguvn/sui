@@ -30,6 +30,9 @@ pub trait BigTableProcessor: Processor<Value = Entry> {
     /// The BigTable table to write rows to.
     const TABLE: &'static str;
 
+    /// How much concurrency to use when processing checkpoint data (default: 10).
+    const FANOUT: usize = 10;
+
     /// Minimum rows before eager commit (default: 50).
     const MIN_EAGER_ROWS: usize = 50;
 }
@@ -58,7 +61,7 @@ where
     P: BigTableProcessor + Send + Sync,
 {
     const NAME: &'static str = P::NAME;
-    const FANOUT: usize = P::FANOUT;
+    const FANOUT: usize = <P as BigTableProcessor>::FANOUT;
     type Value = Entry;
 
     async fn process(&self, checkpoint: &Arc<Checkpoint>) -> anyhow::Result<Vec<Self::Value>> {
