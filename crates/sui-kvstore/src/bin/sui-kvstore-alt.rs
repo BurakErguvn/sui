@@ -50,6 +50,10 @@ struct Args {
     #[arg(long)]
     app_profile_id: Option<String>,
 
+    /// Maximum number of checkpoints to fetch concurrently
+    #[arg(long, default_value = "200")]
+    ingest_concurrency: usize,
+
     /// Maximum size of checkpoint backlog across all workers
     #[arg(long, default_value = "5000")]
     checkpoint_buffer_size: usize,
@@ -101,6 +105,7 @@ async fn main() -> Result<()> {
         args.indexer_args,
         args.client_args,
         IngestionConfig {
+            ingest_concurrency: args.ingest_concurrency,
             checkpoint_buffer_size: args.checkpoint_buffer_size,
             ..Default::default()
         },
