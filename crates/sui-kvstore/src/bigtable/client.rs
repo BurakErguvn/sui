@@ -121,8 +121,8 @@ impl BigTableClient {
                     tables::watermarks::col::WATERMARK,
                     bcs::to_bytes(watermark)?,
                 )],
+                Some(watermark.timestamp_ms_hi_inclusive),
             )],
-            Some(watermark.timestamp_ms_hi_inclusive),
         )
         .await
     }
@@ -146,11 +146,9 @@ impl BigTableClient {
                     .iter()
                     .map(|cell| (cell.column, cell.value.clone()))
                     .collect();
-                (row.row_key.clone(), cells)
+                (row.row_key.clone(), cells, row.timestamp_ms)
             });
-            // Use the timestamp from the first row (all rows in a checkpoint have same timestamp)
-            let timestamp_ms = table_rows.first().and_then(|r| r.timestamp_ms);
-            self.multi_set(table_name, items, timestamp_ms).await?;
+            self.multi_set(table_name, items).await?;
         }
         Ok(())
     }
@@ -585,11 +583,11 @@ impl BigTableClient {
     async fn multi_set(
         &mut self,
         table_name: &str,
-        values: impl IntoIterator<Item = (Bytes, Vec<(&str, Bytes)>)> + std::marker::Send,
-        timestamp_ms: Option<TimestampMs>,
+        values: impl IntoIterator<Item = (Bytes, Vec<(&str, Bytes)>, Option<TimestampMs>)>
+        + std::marker::Send,
     ) -> Result<()> {
         for chunk in values.into_iter().collect::<Vec<_>>().chunks(50_000) {
-            self.multi_set_internal(table_name, chunk.iter().cloned(), timestamp_ms)
+            self.multi_set_internal(table_name, chunk.iter().cloned())
                 .await?;
         }
         Ok(())
@@ -598,25 +596,24 @@ impl BigTableClient {
     async fn multi_set_internal(
         &mut self,
         table_name: &str,
-        values: impl IntoIterator<Item = (Bytes, Vec<(&str, Bytes)>)> + std::marker::Send,
-        timestamp_ms: Option<TimestampMs>,
+        values: impl IntoIterator<Item = (Bytes, Vec<(&str, Bytes)>, Option<TimestampMs>)>
+        + std::marker::Send,
     ) -> Result<()> {
         let mut entries = vec![];
-        let timestamp_micros = timestamp_ms
-            .map(|tst| {
-                tst.checked_mul(1000)
-                    .expect("timestamp multiplication overflow") as i64
-            })
-            // default to -1 for current Bigtable server time
-            .unwrap_or(-1);
-        for (row_key, cells) in values {
+        for (row_key, cells, timestamp_ms) in values {
+            let timestamp_micros = timestamp_ms
+                .map(|tst| {
+                    tst.checked_mul(1000)
+                        .expect("timestamp multiplication overflow") as i64
+                })
+                // default to -1 for current Bigtable server time
+                .unwrap_or(-1);
             let mutations = cells
                 .into_iter()
                 .map(|(column_name, value)| Mutation {
                     mutation: Some(mutation::Mutation::SetCell(SetCell {
                         family_name: tables::FAMILY.to_string(),
                         column_qualifier: column_name.to_owned().into_bytes(),
-                        // The timestamp of the cell into which new data should be written.
                         timestamp_micros,
                         value,
                     })),
