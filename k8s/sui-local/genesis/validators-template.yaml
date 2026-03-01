@@ -1,0 +1,59 @@
+# Sui Private Chain - 4 Validator Genesis Template
+# Validator adresleri K8s headless service DNS isimleriyle eşleştirilmiştir.
+# StatefulSet'te pod adları: validator-{0..3}
+# Headless service: sui-validators.sui-private.svc.cluster.local
+#
+# K8s içi DNS: validator-N.sui-validators.sui-private.svc.cluster.local
+# (Kısa form namespace içinde çalışır: validator-N.sui-validators)
+
+accounts:
+  - address: '0xd59d79516a4ed5b6825e80826c075a12bdd2759aaeb901df2f427f5f880c8f60'
+    gas_amounts:
+      - 750000000000000000
+      - 750000000000000000
+
+parameters:
+  allow_insertion_of_extra_objects: true
+  epoch_duration_ms: 60000     # 1 dakika epoch - test için kısa tutuldu
+  protocol_version: 107        # Bu kod tabanının desteklediği max versiyon - upgrade gerektirmez
+
+validator_config_info:
+  - name: validator-0
+    commission_rate: 0
+    gas_price: 1000
+    stake: 20000000000000000
+    network_address: /dns/validator-0.sui-validators/tcp/8080/http
+    p2p_address: /dns/validator-0.sui-validators/udp/8084
+    narwhal_primary_address: /dns/validator-0.sui-validators/udp/8081
+    narwhal_worker_address: /dns/validator-0.sui-validators/udp/8082
+    consensus_address: /dns/validator-0.sui-validators/tcp/8083/http
+
+  - name: validator-1
+    commission_rate: 0
+    gas_price: 1000
+    stake: 20000000000000000
+    network_address: /dns/validator-1.sui-validators/tcp/8080/http
+    p2p_address: /dns/validator-1.sui-validators/udp/8084
+    narwhal_primary_address: /dns/validator-1.sui-validators/udp/8081
+    narwhal_worker_address: /dns/validator-1.sui-validators/udp/8082
+    consensus_address: /dns/validator-1.sui-validators/tcp/8083/http
+
+  - name: validator-2
+    commission_rate: 0
+    gas_price: 1000
+    stake: 20000000000000000
+    network_address: /dns/validator-2.sui-validators/tcp/8080/http
+    p2p_address: /dns/validator-2.sui-validators/udp/8084
+    narwhal_primary_address: /dns/validator-2.sui-validators/udp/8081
+    narwhal_worker_address: /dns/validator-2.sui-validators/udp/8082
+    consensus_address: /dns/validator-2.sui-validators/tcp/8083/http
+
+  - name: validator-3
+    commission_rate: 0
+    gas_price: 1000
+    stake: 20000000000000000
+    network_address: /dns/validator-3.sui-validators/tcp/8080/http
+    p2p_address: /dns/validator-3.sui-validators/udp/8084
+    narwhal_primary_address: /dns/validator-3.sui-validators/udp/8081
+    narwhal_worker_address: /dns/validator-3.sui-validators/udp/8082
+    consensus_address: /dns/validator-3.sui-validators/tcp/8083/http

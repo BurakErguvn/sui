@@ -1,0 +1,172 @@
+---
+protocol-key-pair:
+  value: GoEnNk2YhAb3Ok0dXhvnH13CBAO82b+aad1OzTw9eRg=
+worker-key-pair:
+  value: AHEE+idCDmpb96yf1pKoffIKKoRFHbtdVxrR/B31p3fT
+account-key-pair:
+  value: AGjRFcvxlfoWkXgCetM1UYiBmMNP5Ip6/ySG+hoqI26L
+network-key-pair:
+  value: AMt9U3N711qBjwMoN+mwpdwQsMx2CwQkK9iyDVTLun8c
+db-path: /home/erguvenburak/Belgeler/sui/k8s/sui-local/genesis/files/authorities_db/8cde477b49a6
+network-address: /dns/validator-0.sui-validators/tcp/8080/http
+json-rpc-address: "127.0.0.1:40205"
+rpc: {}
+metrics-address: "127.0.0.1:33829"
+admin-interface-port: 40305
+consensus-config:
+  db-path: /home/erguvenburak/Belgeler/sui/k8s/sui-local/genesis/files/consensus_db/8cde477b49a6
+  db-retention-epochs: ~
+  db-pruner-period-secs: ~
+  max-pending-transactions: ~
+  max-submit-position: ~
+  submit-delay-step-override-millis: ~
+  parameters: ~
+enable-index-processing: true
+jsonrpc-server-type: ~
+grpc-load-shed: ~
+grpc-concurrency-limit: 20000000000
+p2p-config:
+  listen-address: "0.0.0.0:8084"
+  external-address: /dns/validator-0.sui-validators/udp/8084
+  state-sync:
+    checkpoint-content-timeout-ms: 10000
+genesis:
+  genesis-file-location: /home/erguvenburak/Belgeler/sui/k8s/sui-local/genesis/files/genesis.blob
+authority-store-pruning-config:
+  num-latest-epoch-dbs-to-retain: 3
+  epoch-db-pruning-period-secs: 3600
+  num-epochs-to-retain: 0
+  max-checkpoints-in-batch: 10
+  max-transactions-in-batch: 1000
+end-of-epoch-broadcast-channel-capacity: 128
+checkpoint-executor-config:
+  checkpoint-execution-max-concurrency: 4
+  local-execution-timeout-sec: 30
+db-checkpoint-config:
+  perform-db-checkpoints-at-epoch-end: false
+expensive-safety-check-config:
+  enable-epoch-sui-conservation-check: false
+  enable-deep-per-tx-sui-conservation-check: false
+  force-disable-epoch-sui-conservation-check: false
+  enable-state-consistency-check: false
+  force-disable-state-consistency-check: false
+  enable-secondary-index-checks: false
+transaction-deny-config:
+  package-publish-disabled: false
+  package-upgrade-disabled: false
+  shared-object-disabled: false
+  user-transaction-disabled: false
+  receiving-objects-disabled: false
+  zklogin-sig-disabled: false
+  zklogin-disabled-providers: []
+certificate-deny-config: {}
+state-debug-dump-config: {}
+state-archive-read-config: []
+state-snapshot-write-config:
+  concurrency: 0
+  archive-interval-epochs: 0
+indexer-max-subscriptions: ~
+transaction-kv-store-read-config:
+  base-url: "https://transactions.sui.io/"
+  cache-size: 100000
+jwk-fetch-interval-seconds: 3600
+zklogin-oauth-providers:
+  Mainnet:
+    - Apple
+    - Arden
+    - "AwsTenant-region:ap-southeast-1-tenant_id:ap-southeast-1_2QQPyQXDz"
+    - "AwsTenant-region:eu-west-3-tenant_id:eu-west-3_gGVCx53Es"
+    - "AwsTenant-region:us-east-1-tenant_id:us-east-1_qPsZxYqd8"
+    - Credenza3
+    - EveFrontier
+    - Facebook
+    - FanTV
+    - Google
+    - KarrierOne
+    - Onefc
+    - Playtron
+    - TestEveFrontier
+    - Threedos
+    - Twitch
+  Testnet:
+    - Apple
+    - Arden
+    - "AwsTenant-region:ap-southeast-1-tenant_id:ap-southeast-1_2QQPyQXDz"
+    - "AwsTenant-region:eu-west-3-tenant_id:eu-west-3_gGVCx53Es"
+    - "AwsTenant-region:us-east-1-tenant_id:us-east-1_qPsZxYqd8"
+    - Credenza3
+    - EveFrontier
+    - Facebook
+    - FanTV
+    - Google
+    - KarrierOne
+    - Onefc
+    - Playtron
+    - TestEveFrontier
+    - Threedos
+    - Twitch
+  Unknown:
+    - Apple
+    - Arden
+    - "AwsTenant-region:ap-southeast-1-tenant_id:ap-southeast-1_2QQPyQXDz"
+    - "AwsTenant-region:eu-west-3-tenant_id:eu-west-3_gGVCx53Es"
+    - "AwsTenant-region:us-east-1-tenant_id:us-east-1_qPsZxYqd8"
+    - Credenza3
+    - EveFrontier
+    - Facebook
+    - FanTV
+    - Google
+    - Kakao
+    - KarrierOne
+    - Microsoft
+    - Onefc
+    - Playtron
+    - Slack
+    - TestEveFrontier
+    - TestIssuer
+    - Threedos
+    - Twitch
+authority-overload-config:
+  max-txn-age-in-queue:
+    secs: 1
+    nanos: 0
+  overload-monitor-interval:
+    secs: 10
+    nanos: 0
+  execution-queue-latency-soft-limit:
+    secs: 1
+    nanos: 0
+  execution-queue-latency-hard-limit:
+    secs: 10
+    nanos: 0
+  max-load-shedding-percentage: 95
+  min-load-shedding-percentage-above-hard-limit: 50
+  safe-transaction-ready-rate: 100
+  check-system-overload-at-signing: true
+  max-transaction-manager-queue-length: 100000
+  max-transaction-manager-per-object-queue-length: 2000
+execution-cache:
+  writeback-cache:
+    max_cache_size: ~
+    package_cache_size: ~
+    object_cache_size: ~
+    marker_cache_size: ~
+    object_by_id_cache_size: ~
+    transaction_cache_size: ~
+    executed_effect_cache_size: ~
+    effect_cache_size: ~
+    events_cache_size: ~
+    transaction_objects_cache_size: ~
+    backpressure_threshold: ~
+    backpressure_threshold_for_rpc: ~
+    fastpath_transaction_outputs_cache_size: ~
+enable-soft-bundle: true
+verifier-signing-config:
+  max-per-fun-meter-units: ~
+  max-per-mod-meter-units: ~
+  max-per-pkg-meter-units: ~
+  max-back-edges-per-function: ~
+  max-back-edges-per-module: ~
+  sanity-check-with-regex-reference-safety: ~
+transaction-driver-config:
+  enable-early-validation: true

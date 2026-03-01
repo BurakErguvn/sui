@@ -1,0 +1,151 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: validator
+  namespace: sui-private
+  labels:
+    app.kubernetes.io/part-of: sui-private-chain
+spec:
+  serviceName: sui-validators   # headless service ile eşleşmeli
+  replicas: 4
+  selector:
+    matchLabels:
+      app: sui-validator
+  # Pod'lar sırayla başlatılır ancak consensus için tüm 4'ünün hazır olması gerekir.
+  # podManagementPolicy: Parallel olarak değiştirilebilir (daha hızlı başlatma).
+  podManagementPolicy: Parallel
+  template:
+    metadata:
+      labels:
+        app: sui-validator
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9184"
+        prometheus.io/path: "/metrics"
+    spec:
+      # Host başına en fazla 1 validator pod'u (kind'da tek node var, bu yüzden effect yok)
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app: sui-validator
+                topologyKey: kubernetes.io/hostname
+
+      initContainers:
+        # Init container: pod ordinal'ına göre doğru validator.yaml'ı seçer
+        - name: config-selector
+          image: busybox:1.36
+          command:
+            - sh
+            - -c
+            - |
+              set -e
+              # Pod adından ordinal'ı çıkar: validator-0 -> 0
+              ORDINAL=$(echo "$MY_POD_NAME" | grep -o '[0-9]*$')
+              echo "Pod: $MY_POD_NAME, Ordinal: $ORDINAL"
+              cp /opt/sui/validator-configs/validator-${ORDINAL}.yaml \
+                 /opt/sui/active-config/validator.yaml
+              echo "Config seçildi: validator-${ORDINAL}.yaml"
+          env:
+            - name: MY_POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+          volumeMounts:
+            - name: validator-configs
+              mountPath: /opt/sui/validator-configs
+              readOnly: true
+            - name: active-config
+              mountPath: /opt/sui/active-config
+
+      containers:
+        - name: sui-validator
+          image: sui-node:local
+          imagePullPolicy: Never   # kind'a yerel olarak yüklendi
+          command:
+            - /opt/sui/bin/sui-node
+            - --config-path
+            - /opt/sui/config/validator.yaml
+          env:
+            - name: RUST_LOG
+              # P2P ve consensus iletişimini gözlemlemek için debug seviyesi
+              value: "info,sui_network=debug,consensus=debug,anemo=debug"
+            - name: RUST_BACKTRACE
+              value: "1"
+            - name: MY_POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+          ports:
+            - name: protocol
+              containerPort: 8080
+              protocol: TCP
+            - name: consensus
+              containerPort: 8083
+              protocol: TCP
+            - name: narwhal-primary
+              containerPort: 8081
+              protocol: UDP
+            - name: narwhal-worker
+              containerPort: 8082
+              protocol: UDP
+            - name: p2p
+              containerPort: 8084
+              protocol: UDP
+            - name: metrics
+              containerPort: 9184
+              protocol: TCP
+            - name: json-rpc
+              containerPort: 9000
+              protocol: TCP
+          # Validator başlamak için biraz zaman alır (genesis yükleme, key init)
+          readinessProbe:
+            httpGet:
+              path: /metrics
+              port: 9184
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /metrics
+              port: 9184
+            initialDelaySeconds: 60
+            periodSeconds: 30
+            failureThreshold: 5
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "1Gi"
+            limits:
+              cpu: "2"
+              memory: "3Gi"
+          volumeMounts:
+            - name: active-config
+              mountPath: /opt/sui/config
+            - name: genesis-blob
+              mountPath: /opt/sui/config/genesis.blob
+              subPath: genesis.blob
+              readOnly: true
+            - name: validator-db
+              mountPath: /opt/sui/db
+
+      volumes:
+        # init container tarafından seçilen validator.yaml burada yazılır
+        - name: active-config
+          emptyDir: {}
+        # Tüm 4 validator config dosyası (private key dahil) - Secret olarak saklanır
+        - name: validator-configs
+          secret:
+            secretName: sui-validator-configs
+        # Ortak genesis.blob - ConfigMap'ten gelir
+        - name: genesis-blob
+          configMap:
+            name: sui-genesis
+        # Validator veritabanı - yerel test için emptyDir yeterli
+        # (pod silinirse DB sıfırlanır, production'da PVC kullan)
+        - name: validator-db
+          emptyDir: {}

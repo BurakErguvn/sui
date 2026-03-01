@@ -152,7 +152,10 @@ fn check_disabled_features(
         Ok(())
     })?;
 
-    if !filter_config.package_publish_disabled() && !filter_config.package_upgrade_disabled() {
+    if !filter_config.package_publish_disabled()
+        && !filter_config.package_upgrade_disabled()
+        && !filter_config.publish_allowlist_enabled()
+    {
         return Ok(());
     }
 
@@ -164,6 +167,17 @@ fn check_disabled_features(
         deny_if_true!(
             filter_config.package_upgrade_disabled() && matches!(command, Command::Upgrade(..)),
             "Package upgrade is temporarily disabled"
+        );
+        deny_if_true!(
+            filter_config.publish_allowlist_enabled()
+                && matches!(command, Command::Publish(..))
+                && !filter_config
+                    .get_publish_allowlist()
+                    .contains(&tx_data.sender()),
+            format!(
+                "Address {:?} is not authorized to publish packages on this chain",
+                tx_data.sender()
+            )
         );
     }
     Ok(())

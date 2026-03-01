@@ -61,6 +61,11 @@ Use the following links to learn more about Sui and the Sui ecosystem:
  * Review information about Sui governance, [decentralization](https://suifoundation.org/decentralization), and [Developer Grants Program](https://sui.io/grants-hub) on the [Sui Foundation](https://sui.io/about) site.
 
 
+ ## Private Chain & Local Deployment
+
+ * Set up a 4-validator Sui private chain on Kubernetes (kind): [k8s/sui-local/README.md](k8s/sui-local/README.md)
+ * Restrict smart contract publishing to approved addresses only: [docs/restricted-publish.md](docs/restricted-publish.md)
+
  ## How to Contribute
 
  See the [Contributing Guide](CONTRIBUTING.md) for details on how to contribute to Sui.

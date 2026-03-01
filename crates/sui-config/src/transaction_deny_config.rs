@@ -37,6 +37,15 @@ pub struct TransactionDenyConfig {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     address_deny_list: Vec<SuiAddress>,
 
+    /// When publish_allowlist_enabled is true, only addresses in this list may publish packages.
+    /// An empty list with the flag enabled blocks all publish attempts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    publish_allowlist: Vec<SuiAddress>,
+
+    /// Enable the publish allowlist. If false (default), publish_allowlist is ignored.
+    #[serde(default)]
+    publish_allowlist_enabled: bool,
+
     /// Whether publishing new packages is disabled.
     #[serde(default)]
     package_publish_disabled: bool,
@@ -63,6 +72,9 @@ pub struct TransactionDenyConfig {
 
     #[serde(skip)]
     address_deny_set: OnceCell<HashSet<SuiAddress>>,
+
+    #[serde(skip)]
+    publish_allowlist_set: OnceCell<HashSet<SuiAddress>>,
 
     /// Whether receiving objects transferred to other objects is allowed
     #[serde(default)]
@@ -104,6 +116,15 @@ impl TransactionDenyConfig {
     pub fn get_address_deny_set(&self) -> &HashSet<SuiAddress> {
         self.address_deny_set
             .get_or_init(|| self.address_deny_list.iter().cloned().collect())
+    }
+
+    pub fn get_publish_allowlist(&self) -> &HashSet<SuiAddress> {
+        self.publish_allowlist_set
+            .get_or_init(|| self.publish_allowlist.iter().cloned().collect())
+    }
+
+    pub fn publish_allowlist_enabled(&self) -> bool {
+        self.publish_allowlist_enabled
     }
 
     pub fn package_publish_disabled(&self) -> bool {
@@ -185,6 +206,16 @@ impl TransactionDenyConfigBuilder {
 
     pub fn add_denied_address(mut self, address: SuiAddress) -> Self {
         self.config.address_deny_list.push(address);
+        self
+    }
+
+    pub fn enable_publish_allowlist(mut self) -> Self {
+        self.config.publish_allowlist_enabled = true;
+        self
+    }
+
+    pub fn add_publish_allowed_address(mut self, address: SuiAddress) -> Self {
+        self.config.publish_allowlist.push(address);
         self
     }
 

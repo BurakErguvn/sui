@@ -1,0 +1,19 @@
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: sui-local
+nodes:
+  - role: control-plane
+    # Host'taki portları cluster'a expose et
+    extraPortMappings:
+      # Grafana
+      - containerPort: 30000
+        hostPort: 3000
+        protocol: TCP
+      # Prometheus
+      - containerPort: 30090
+        hostPort: 9090
+        protocol: TCP
+      # validator-0 JSON-RPC (opsiyonel, sui CLI ile işlem göndermek için)
+      - containerPort: 30900
+        hostPort: 9000
+        protocol: TCP

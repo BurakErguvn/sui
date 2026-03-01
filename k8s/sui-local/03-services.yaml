@@ -1,0 +1,72 @@
+---
+# Headless Service - StatefulSet validator podlarına DNS kayıtları sağlar.
+# validator-0.sui-validators.sui-private.svc.cluster.local
+# validator-1.sui-validators.sui-private.svc.cluster.local
+# ...
+# Anemo P2P (UDP 8084) ve Mysticeti (UDP 8081/8082) doğrudan pod'a yönlenir.
+apiVersion: v1
+kind: Service
+metadata:
+  name: sui-validators
+  namespace: sui-private
+  labels:
+    app.kubernetes.io/part-of: sui-private-chain
+spec:
+  clusterIP: None  # headless - her pod kendi DNS kaydını alır
+  selector:
+    app: sui-validator
+  publishNotReadyAddresses: true  # consensus başlamadan önce de DNS çözümlesin
+  ports:
+    - name: protocol
+      port: 8080
+      protocol: TCP
+    - name: consensus
+      port: 8083
+      protocol: TCP
+    - name: narwhal-primary
+      port: 8081
+      protocol: UDP
+    - name: narwhal-worker
+      port: 8082
+      protocol: UDP
+    - name: p2p
+      port: 8084
+      protocol: UDP
+---
+# Metrics Service - Prometheus, tüm validator pod'larından metrik toplar.
+# Prometheus scrape config bu service'i kullanır (pod selector ile).
+apiVersion: v1
+kind: Service
+metadata:
+  name: sui-validator-metrics
+  namespace: sui-private
+  labels:
+    app.kubernetes.io/part-of: sui-private-chain
+spec:
+  selector:
+    app: sui-validator
+  ports:
+    - name: metrics
+      port: 9184
+      targetPort: 9184
+      protocol: TCP
+---
+# RPC Service - validator-0'ın JSON-RPC endpoint'ini dışarı açar.
+# NodePort ile host:9000'dan erişilir (kind-config.yaml'da tanımlı).
+apiVersion: v1
+kind: Service
+metadata:
+  name: sui-rpc
+  namespace: sui-private
+  labels:
+    app.kubernetes.io/part-of: sui-private-chain
+spec:
+  type: NodePort
+  selector:
+    statefulset.kubernetes.io/pod-name: validator-0
+  ports:
+    - name: json-rpc
+      port: 9000
+      targetPort: 9000
+      nodePort: 30900
+      protocol: TCP
