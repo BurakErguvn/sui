@@ -1,0 +1,96 @@
+# ==============================================================
+# Sui Private Chain — Validator Config Şablonu (Referans)
+#
+# Bu dosya yalnızca referans amaçlıdır.
+# Gerçek validator.yaml dosyaları generate-genesis.sh tarafından
+# genesis/genesis-output/validator-N.yaml olarak üretilir ve
+# her sunucuya /etc/sui/validator.yaml olarak kopyalanır.
+#
+# PLACEHOLDER_VN_HOST → sunucunun hostname veya IP adresi
+# 0xEKIP_ADRES_*      → yayın izni verilecek ekip adresleri
+# ==============================================================
+
+# ──────────────────────────────────────────────────────────────
+# Veri tabanı (genesis script tarafından otomatik doldurulur)
+# ──────────────────────────────────────────────────────────────
+db-path: /var/sui/db/authorities_db
+
+# ──────────────────────────────────────────────────────────────
+# Ağ arayüzleri
+# ──────────────────────────────────────────────────────────────
+# Gelen bağlantıları tüm arayüzlerden kabul et (firewall kısıtlar)
+network-address: /ip4/0.0.0.0/tcp/8080/http
+
+# Prometheus metrikleri
+metrics-address: 0.0.0.0:9184
+
+# JSON-RPC (istemciler için)
+json-rpc-address: 0.0.0.0:9000
+
+# Yönetim arayüzü (yalnızca localhost'tan erişilmeli)
+admin-interface-port: 1337
+
+# ──────────────────────────────────────────────────────────────
+# Genesis
+# ──────────────────────────────────────────────────────────────
+genesis:
+  genesis-file-location: /etc/sui/genesis.blob
+
+# ──────────────────────────────────────────────────────────────
+# P2P (Anemo/QUIC)
+# ──────────────────────────────────────────────────────────────
+p2p-config:
+  listen-address: 0.0.0.0:8084
+  # Dış adres: diğer validator'ların bu node'a nasıl ulaşacağı
+  external-address: /dns/PLACEHOLDER_VN_HOST/udp/8084
+  anemo-config:
+    max-concurrent-connections: 0   # 0 = sınırsız
+
+# ──────────────────────────────────────────────────────────────
+# Consensus (Mysticeti)
+# ──────────────────────────────────────────────────────────────
+consensus-config:
+  db-path: /var/sui/db/consensus_db
+
+# ──────────────────────────────────────────────────────────────
+# Depolama temizleme (storage pruning)
+# ──────────────────────────────────────────────────────────────
+authority-store-pruning-config:
+  # Aktif epoch + 2 önceki epoch tutulur, eskisi silinir
+  num-epochs-to-retain: 2
+  num-epochs-to-retain-for-checkpoints: 2
+  num-latest-epoch-dbs-to-retain: 3
+
+# ──────────────────────────────────────────────────────────────
+# Checkpoint çalıştırıcı
+# ──────────────────────────────────────────────────────────────
+checkpoint-executor-config:
+  checkpoint-execution-max-concurrency: 200
+  local-execution-timeout-sec: 30
+
+# ──────────────────────────────────────────────────────────────
+# İşlem kısıtlamaları (feat/restricted-publish)
+#
+# publish-allowlist-enabled: true  → yalnızca aşağıdaki adresler
+#                                    akıllı kontrat yayınlayabilir
+# İzinsiz ağa geçişte bu bölümü kaldırın veya enabled: false yapın
+# ──────────────────────────────────────────────────────────────
+transaction-deny-config:
+  publish-allowlist-enabled: true
+  publish-allowlist:
+    - "0xEKIP_ADRES_1"
+    - "0xEKIP_ADRES_2"
+    # Gerektiğinde daha fazla adres ekleyin
+
+# ──────────────────────────────────────────────────────────────
+# Anahtar çiftleri
+# (genesis script tarafından otomatik doldurulur — düzenlemeyin)
+# ──────────────────────────────────────────────────────────────
+# protocol-key-pair:
+#   value: <base64>
+# worker-key-pair:
+#   value: <base64>
+# account-key-pair:
+#   value: <base64>
+# network-key-pair:
+#   value: <base64>

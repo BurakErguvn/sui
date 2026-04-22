@@ -64,6 +64,7 @@ Use the following links to learn more about Sui and the Sui ecosystem:
  ## Private Chain & Local Deployment
 
  * Set up a 4-validator Sui private chain on Kubernetes (kind): [k8s/sui-local/README.md](k8s/sui-local/README.md)
+ * Deploy to production servers (bare metal / VM): [deployment/README.md](deployment/README.md)
  * Restrict smart contract publishing to approved addresses only: [docs/restricted-publish.md](docs/restricted-publish.md)
 
  ## How to Contribute

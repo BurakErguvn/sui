@@ -1,0 +1,111 @@
+# ============================================================
+# Sui Private Chain — Production Genesis Template
+# ============================================================
+#
+# KULLANIM ÖNCESİ YAPILMASI GEREKENLER:
+#   1. Tüm PLACEHOLDER_* değerlerini gerçek değerlerle değiştirin.
+#   2. Her validator için sunucu hostname veya IP adresini girin.
+#   3. Hazine adresini girin (sui keytool ile oluşturabilirsiniz).
+#   4. Yayın izin listesi adreslerini girin.
+#
+# TOKEN DAĞILIMI:
+#   4 validator × 30M SUI self-stake   =   120.000.000 SUI
+#   Ekip hazinesi                       = 1.000.000.000 SUI
+#   Stake subsidy fund (kalan)          = 8.880.000.000 SUI
+#   ─────────────────────────────────────────────────────────
+#   TOPLAM                              =10.000.000.000 SUI  ✓
+#
+# STAKE SUBSİDY FON ÖMÜ:
+#   3.735.300 SUI/epoch, %10 azalma / 365 epoch
+#   Toplam teorik ödeme ≈ 8.88B SUI = fon → tam 10 yılda (3.650 epoch) tükenir
+#   Formül: r = Fund × d / (p × (1 − (1−d)^(T/p)))
+#           r = 8.880.000.000 × 0.10 / (365 × (1 − 0.90^10)) = 3.735.300 SUI
+# ============================================================
+
+accounts:
+  # Ekip hazine adresi.
+  # Yeni adres oluşturmak için: sui keytool generate ed25519
+  - address: 'PLACEHOLDER_HAZINE_ADRESI'
+    gas_amounts:
+      # 1.000.000.000 SUI → MIST cinsinden
+      - 1000000000000000000
+
+parameters:
+  allow_insertion_of_extra_objects: true
+
+  # Epoch süresi: 1 gün (mainnet standardı)
+  epoch_duration_ms: 86400000
+
+  # Bu kaynak kodun desteklediği maksimum protokol versiyonu
+  protocol_version: 107
+
+  # Epoch ödülleri hemen başlasın
+  stake_subsidy_start_epoch: 0
+
+  # İlk epoch ödülü: 3.735.300 SUI → MIST cinsinden
+  # Bu değer tam 10 yılda (3650 epoch) fonun tükenmesi için hesaplanmıştır.
+  # Formül: r = Fund × d / (p × (1 − (1−d)^(T/p)))
+  #         r = 8.880.000.000 × 0.10 / (365 × 2.3786) = 3.735.300 SUI
+  stake_subsidy_initial_distribution_amount: 3735300000000000
+
+  # Her 365 epoch'ta (yaklaşık 1 yıl) bir azalma
+  stake_subsidy_period_length: 365
+
+  # Azalma oranı: %10 (1000 basis point)
+  stake_subsidy_decrease_rate: 1000
+
+validator_config_info:
+  # ──────────────────────────────────────────────────────────
+  # VALIDATOR 0
+  # PLACEHOLDER_V0_HOST → sunucu hostname veya IP adresi
+  # Örnek: validator-0.mychain.example.com  veya  1.2.3.4
+  # ──────────────────────────────────────────────────────────
+  - name: validator-0
+    commission_rate: 0
+    gas_price: 1000
+    # 30.000.000 SUI → MIST cinsinden
+    stake: 30000000000000000
+    network_address: /dns/PLACEHOLDER_V0_HOST/tcp/8080/http
+    p2p_address: /dns/PLACEHOLDER_V0_HOST/udp/8084
+    narwhal_primary_address: /dns/PLACEHOLDER_V0_HOST/udp/8081
+    narwhal_worker_address: /dns/PLACEHOLDER_V0_HOST/udp/8082
+    consensus_address: /dns/PLACEHOLDER_V0_HOST/tcp/8083/http
+
+  # ──────────────────────────────────────────────────────────
+  # VALIDATOR 1
+  # ──────────────────────────────────────────────────────────
+  - name: validator-1
+    commission_rate: 0
+    gas_price: 1000
+    stake: 30000000000000000
+    network_address: /dns/PLACEHOLDER_V1_HOST/tcp/8080/http
+    p2p_address: /dns/PLACEHOLDER_V1_HOST/udp/8084
+    narwhal_primary_address: /dns/PLACEHOLDER_V1_HOST/udp/8081
+    narwhal_worker_address: /dns/PLACEHOLDER_V1_HOST/udp/8082
+    consensus_address: /dns/PLACEHOLDER_V1_HOST/tcp/8083/http
+
+  # ──────────────────────────────────────────────────────────
+  # VALIDATOR 2
+  # ──────────────────────────────────────────────────────────
+  - name: validator-2
+    commission_rate: 0
+    gas_price: 1000
+    stake: 30000000000000000
+    network_address: /dns/PLACEHOLDER_V2_HOST/tcp/8080/http
+    p2p_address: /dns/PLACEHOLDER_V2_HOST/udp/8084
+    narwhal_primary_address: /dns/PLACEHOLDER_V2_HOST/udp/8081
+    narwhal_worker_address: /dns/PLACEHOLDER_V2_HOST/udp/8082
+    consensus_address: /dns/PLACEHOLDER_V2_HOST/tcp/8083/http
+
+  # ──────────────────────────────────────────────────────────
+  # VALIDATOR 3
+  # ──────────────────────────────────────────────────────────
+  - name: validator-3
+    commission_rate: 0
+    gas_price: 1000
+    stake: 30000000000000000
+    network_address: /dns/PLACEHOLDER_V3_HOST/tcp/8080/http
+    p2p_address: /dns/PLACEHOLDER_V3_HOST/udp/8084
+    narwhal_primary_address: /dns/PLACEHOLDER_V3_HOST/udp/8081
+    narwhal_worker_address: /dns/PLACEHOLDER_V3_HOST/udp/8082
+    consensus_address: /dns/PLACEHOLDER_V3_HOST/tcp/8083/http
